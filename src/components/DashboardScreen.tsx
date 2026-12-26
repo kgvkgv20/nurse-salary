@@ -18,6 +18,7 @@ import {
   Trash2,
   X,
   Sparkles,
+  PiggyBank,
 } from "lucide-react";
 import { ExtraLog, PeriodSummary } from "@/types";
 import {
@@ -34,6 +35,9 @@ interface DashboardScreenProps {
   onOpenTally: () => void;
   onOpenQuickAdd: () => void;
   onNavigateToWellness?: () => void;
+  onNavigateToSavings?: () => void;
+  savedThisPeriod?: number;
+  suggestedSavingThisPeriod?: number;
   onSaveReconcile: (actualSlip: number | null, note: string) => Promise<void>;
   onToggleLogPaid: (logId: string, isPaid: boolean) => Promise<void>;
   onDeleteLog?: (logId: string) => Promise<void>;
@@ -56,6 +60,9 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   onOpenTally,
   onOpenQuickAdd,
   onNavigateToWellness,
+  onNavigateToSavings,
+  savedThisPeriod = 0,
+  suggestedSavingThisPeriod = 0,
   onSaveReconcile,
   onToggleLogPaid,
   onDeleteLog,
@@ -270,6 +277,27 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           <ChevronRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
         </div>
       </button>
+
+      {/* Compact Saving Check-in Pill */}
+      {onNavigateToSavings && suggestedSavingThisPeriod > 0 && (
+        <button
+          type="button"
+          onClick={onNavigateToSavings}
+          className="w-full px-3 py-2 rounded-xl bg-white dark:bg-[#0e1726] border border-sky-100 dark:border-sky-900/70 flex items-center justify-between text-xs active:scale-[0.98] transition-all shadow-2xs"
+        >
+          <span className="flex items-center gap-2 text-slate-700 dark:text-slate-300 min-w-0">
+            <PiggyBank className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+            <span className="truncate">
+              {savedThisPeriod >= suggestedSavingThisPeriod ? (
+                <>ออมรอบนี้ครบเป้าแล้ว <strong className="text-emerald-600 dark:text-emerald-400 tabular-nums">฿{formatBaht(savedThisPeriod)}</strong></>
+              ) : (
+                <>แพลนออมรอบนี้: ออมแล้ว <strong className="tabular-nums">฿{formatBaht(savedThisPeriod)}</strong> / <strong className="text-sky-700 dark:text-sky-300 tabular-nums">฿{formatBaht(suggestedSavingThisPeriod)}</strong></>
+              )}
+            </span>
+          </span>
+          <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+        </button>
+      )}
 
       {/* ------------------------------------------------------------- */}
       {/* 3. WALLET 1 - HOSPITAL PAYROLL SLIP RECONCILIATION */}

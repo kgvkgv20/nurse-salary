@@ -21,21 +21,18 @@ import {
   Copy,
   Check,
   Bed,
-  Sun,
-  Flame,
+  PiggyBank,
+  ChevronRight,
 } from "lucide-react";
 import { NurseGoal, PeriodSummary } from "@/types";
 import { computeNurseEnergy, formatBaht } from "@/lib/calculations";
 import { FatigueSafetyCard } from "./FatigueSafetyCard";
-import { ShiftToDreamCard } from "./ShiftToDreamCard";
 
 interface WellnessScreenProps {
   summary: PeriodSummary;
   goals: NurseGoal[];
-  onSaveGoal: (goal: NurseGoal) => Promise<void>;
-  onSelectGoal: (goalId: string) => Promise<void>;
-  onUpdateGoalAmount: (goalId: string, addedOrNewAmount: number, isAbsolute?: boolean) => Promise<void>;
   onSaveFatigueCounts: (quickTurnaround: number, doubleShift: number) => Promise<void>;
+  onNavigateToSavings?: () => void;
   onBackToDashboard?: () => void;
 }
 
@@ -216,10 +213,8 @@ const SLEEP_ROUTINES: RoutineInfo[] = [
 export const WellnessScreen: React.FC<WellnessScreenProps> = ({
   summary,
   goals,
-  onSaveGoal,
-  onSelectGoal,
-  onUpdateGoalAmount,
   onSaveFatigueCounts,
+  onNavigateToSavings,
   onBackToDashboard,
 }) => {
   const energy = computeNurseEnergy(summary);
@@ -438,19 +433,28 @@ export const WellnessScreen: React.FC<WellnessScreenProps> = ({
       </div>
 
       {/* ------------------------------------------------------------- */}
-      {/* 4. COMPONENT: SHIFT TO DREAM / FULL GOAL TRACKER CARD */}
+      {/* 4. COMPACT LINK TO SAVING PLAN HUB (Deduplicated goals UI)    */}
       {/* ------------------------------------------------------------- */}
-      <ShiftToDreamCard
-        goals={goals}
-        avgOtRate={
-          (summary.period.rates_snapshot && summary.period.rates_snapshot.ot_m) ||
-          summary.settings.default_rates.ot_m ||
-          750
-        }
-        onSaveGoal={onSaveGoal}
-        onSelectGoal={onSelectGoal}
-        onUpdateGoalAmount={onUpdateGoalAmount}
-      />
+      <button
+        type="button"
+        onClick={onNavigateToSavings}
+        className="w-full bg-gradient-to-r from-sky-50 via-white to-emerald-50/70 dark:from-[#0e1726] dark:via-[#112137] dark:to-[#0f2422] rounded-2xl p-4 border border-sky-200/80 dark:border-sky-900/70 shadow-2xs flex items-center justify-between text-left active:scale-[0.98] transition-all"
+      >
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/80 border border-emerald-200/70 dark:border-emerald-800/60 flex items-center justify-center text-emerald-600 dark:text-emerald-400 shrink-0">
+            <PiggyBank className="w-5 h-5" />
+          </div>
+          <div className="min-w-0">
+            <span className="text-xs font-bold text-slate-900 dark:text-slate-100 block">
+              เป้าหมายเก็บเงิน & แพลนออม ({goals.length} กระปุก)
+            </span>
+            <span className="text-[11px] text-slate-500 dark:text-slate-400 block truncate tabular-nums">
+              สะสมรวม ฿{formatBaht(goals.reduce((s, g) => s + (g.currentAmount || 0), 0))} • แตะเพื่อจัดการแพลนออม
+            </span>
+          </div>
+        </div>
+        <ChevronRight className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
+      </button>
 
       {/* ------------------------------------------------------------- */}
       {/* 5. CLINICAL MEDICATION & COMMUTE SAFETY GUARD */}

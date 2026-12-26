@@ -1,41 +1,56 @@
 "use client";
 
-import React, { useEffect, useState, useCallback } from "react";
+import React, { useEffect, useMemo, useState, useCallback } from "react";
 import { useLiff } from "@/lib/liff";
 import {
   computePeriodInfo,
   calculatePeriodSummary,
+  computeSavingCashFlow,
+  getCurrentPeriodKey,
   shiftPeriodKey,
-  formatThaiDate,
 } from "@/lib/calculations";
 import {
-  getUserSettings,
-  saveUserSettings,
+  addExtraLog,
+  addExtraPreset,
+  addSavingTransaction,
+  clearLocalDirtyFlag,
+  deleteExtraLog,
+  deleteExtraPreset,
+  deleteNurseGoal,
+  deleteSavingTransaction,
+  fetchCloudBootstrap,
+  getAllLocalPeriodsAndLogs,
+  getExtraPresets,
+  getLocalDailySchedule,
+  getLocalMigrationSnapshot,
+  getLocalSavingPlan,
+  getLocalSavingTransactions,
+  getNurseGoals,
   getPayPeriod,
+  getUserSettings,
+  initSeedDataIfEmpty,
+  isLocalDirty,
+  migrateLocalDataToCloud,
+  resetStorageData,
+  saveDailySchedule,
+  saveFatigueCounts,
+  saveNurseGoal,
+  saveSavingPlan,
   saveShiftCounts,
   saveSlipReconcile,
-  getExtraLogs,
-  addExtraLog,
-  deleteExtraLog,
+  saveUserSettings,
   toggleExtraLogPaid,
-  getExtraPresets,
-  addExtraPreset,
-  deleteExtraPreset,
-  getHistorySummary,
-  resetStorageData,
-  initSeedDataIfEmpty,
-  getNurseGoals,
-  saveNurseGoal,
-  setActiveNurseGoal,
-  updateGoalCurrentAmount,
-  saveFatigueCounts,
 } from "@/lib/storage";
 import {
+  DayScheduleItem,
   ExtraLog,
   ExtraPreset,
+  LocalMigrationSnapshot,
   NurseGoal,
   PayPeriod,
   PeriodSummary,
+  SavingPlanConfig,
+  SavingTransaction,
   ShiftCounts,
   ShiftRates,
   UserSettings,
@@ -43,25 +58,47 @@ import {
 import { PeriodHeader } from "@/components/PeriodHeader";
 import { BottomNav, NavTab } from "@/components/BottomNav";
 import { DashboardScreen } from "@/components/DashboardScreen";
+import { AnalyticsScreen } from "@/components/AnalyticsScreen";
+import { SavingPlanScreen } from "@/components/SavingPlanScreen";
+import { ScheduleWellnessHub } from "@/components/ScheduleWellnessHub";
 import { ShiftTallyScreen } from "@/components/ShiftTallyScreen";
-import { WellnessScreen } from "@/components/WellnessScreen";
-import { ScheduleScreen } from "@/components/ScheduleScreen";
 import { QuickAddSheet } from "@/components/QuickAddSheet";
 import { SettingsScreen } from "@/components/SettingsScreen";
-import { DEFAULT_USER_SETTINGS, LOG_TYPE_CONFIG } from "@/lib/constants";
+import { CloudMigrationModal } from "@/components/CloudMigrationModal";
+import { DEFAULT_SAVING_PLAN_CONFIG, DEFAULT_USER_SETTINGS } from "@/lib/constants";
 
 export default function Home() {
   const liff = useLiff();
   const userId = liff.profile?.userId || DEFAULT_USER_SETTINGS.line_user_id;
   const userDisplayName = liff.profile?.displayName || "พยาบาลเมย์";
+  const authMode = liff.authMode;
 
-  // App State
+  // App UI State
   const [currentTab, setCurrentTab] = useState<NavTab>("dashboard");
   const [isQuickAddOpen, setIsQuickAddOpen] = useState<boolean>(false);
-  const [periodKey, setPeriodKey] = useState<string>("2026-11");
+  const [periodKey, setPeriodKey] = useState<string>("");
   const [loading, setLoading] = useState<boolean>(true);
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [selectedFont, setSelectedFont] = useState<string>("noto");
+
+  // Full App Data States
+  const [settings, setSettings] = useState<UserSettings>(DEFAULT_USER_SETTINGS);
+  const [allPeriods, setAllPeriods] = useState<PayPeriod[]>([]);
+  const [allExtraLogs, setAllExtraLogs] = useState<ExtraLog[]>([]);
+  const [currentPeriod, setCurrentPeriod] = useState<PayPeriod | null>(null);
+  const [presets, setPresets] = useState<ExtraPreset[]>([]);
+  const [goals, setGoals] = useState<NurseGoal[]>([]);
+  const [savingPlan, setSavingPlan] = useState<SavingPlanConfig>(DEFAULT_SAVING_PLAN_CONFIG);
+  const [savingTransactions, setSavingTransactions] = useState<SavingTransaction[]>([]);
+  const [schedulesMap, setSchedulesMap] = useState<Record<string, DayScheduleItem[]>>({});
+
+  // Migration Modal State
+  const [migrationSnapshot, setMigrationSnapshot] = useState<LocalMigrationSnapshot | null>(null);
+
+  // Set dynamic current periodKey on client mount (avoids prerender new Date() error in Next.js 16)
+  useEffect(() => {
+    setPeriodKey(getCurrentPeriodKey(new Date()));
+  }, []);
 
   // Load and apply theme & font
   useEffect(() => {
@@ -93,53 +130,89 @@ export default function Home() {
     setSelectedFont(newFont);
     localStorage.setItem("nursepay_font", newFont);
     document.documentElement.setAttribute("data-font", newFont);
+    if (authMode === "cloud") {
+      void saveUserSettings({ ...settings, selected_font: newFont as UserSettings["selected_font"] }, "cloud");
+    }
   };
 
-  // Data States
-  const [settings, setSettings] = useState<UserSettings>(DEFAULT_USER_SETTINGS);
-  const [currentPeriod, setCurrentPeriod] = useState<PayPeriod | null>(null);
-  const [extraLogs, setExtraLogs] = useState<ExtraLog[]>([]);
-  const [presets, setPresets] = useState<ExtraPreset[]>([]);
-  const [historySummary, setHistorySummary] = useState<any[]>([]);
-  const [goals, setGoals] = useState<NurseGoal[]>([]);
-
-  // Load / Refresh all data for current period
+  // Load full dataset (Cloud bootstrap OR Local repository)
   const loadData = useCallback(async () => {
+    if (!liff.isReady || !periodKey) return;
     try {
       setLoading(true);
-      initSeedDataIfEmpty(userId);
 
-      const userSettings = await getUserSettings(userId);
-      setSettings(userSettings);
+      if (authMode === "cloud") {
+        const data = await fetchCloudBootstrap();
+        setSettings(data.settings);
+        setAllPeriods(data.periods);
+        setAllExtraLogs(data.extraLogs);
+        setPresets(data.presets);
+        setGoals(data.goals);
+        setSavingPlan(data.savingPlan);
+        setSavingTransactions(data.savingTransactions);
+        setSchedulesMap(data.schedules);
 
-      const period = await getPayPeriod(userId, periodKey, userSettings);
-      setCurrentPeriod(period);
+        let period = data.periods.find((p) => p.period_key === periodKey);
+        if (!period) {
+          period = await getPayPeriod(userId, periodKey, data.settings, "cloud");
+          setAllPeriods((prev) => [...prev, period!]);
+        }
+        setCurrentPeriod(period);
 
-      const logs = await getExtraLogs(period.id);
-      setExtraLogs(logs);
+        // First-time login migration prompt if local device has real edited data
+        if (liff.isNewCloudUser && isLocalDirty()) {
+          setMigrationSnapshot(getLocalMigrationSnapshot(DEFAULT_USER_SETTINGS.line_user_id));
+        }
+      } else {
+        initSeedDataIfEmpty(userId);
+        const userSettings = await getUserSettings(userId, "local");
+        setSettings(userSettings);
 
-      const userPresets = await getExtraPresets(userId);
-      setPresets(userPresets);
+        const period = await getPayPeriod(userId, periodKey, userSettings, "local");
+        setCurrentPeriod(period);
 
-      const history = await getHistorySummary(userId, 12);
-      setHistorySummary(history);
+        const { periods, extraLogs } = getAllLocalPeriodsAndLogs(userId);
+        setAllPeriods(periods);
+        setAllExtraLogs(extraLogs);
 
-      const userGoals = await getNurseGoals(userId);
-      setGoals(userGoals);
+        const userPresets = await getExtraPresets(userId);
+        setPresets(userPresets);
+
+        const userGoals = await getNurseGoals(userId);
+        setGoals(userGoals);
+
+        setSavingPlan(getLocalSavingPlan(userId));
+        setSavingTransactions(getLocalSavingTransactions());
+
+        const sched = getLocalDailySchedule(periodKey);
+        if (sched) {
+          setSchedulesMap((prev) => ({ ...prev, [periodKey]: sched }));
+        }
+      }
     } catch (err) {
       console.error("Error loading data:", err);
     } finally {
       setLoading(false);
     }
-  }, [userId, periodKey]);
+  }, [liff.isReady, liff.isNewCloudUser, authMode, userId, periodKey]);
 
   useEffect(() => {
     loadData();
   }, [loadData]);
 
-  // Calculations
+  // Derived data for active period
+  const extraLogs = useMemo(
+    () =>
+      currentPeriod
+        ? allExtraLogs
+            .filter((l) => l.period_id === currentPeriod.id)
+            .sort((a, b) => b.work_date.localeCompare(a.work_date))
+        : [],
+    [allExtraLogs, currentPeriod]
+  );
+
   const periodInfo = computePeriodInfo(
-    periodKey,
+    periodKey || "2026-12",
     settings.cutoff_start_day,
     settings.payout_month_offset
   );
@@ -148,25 +221,37 @@ export default function Home() {
     ? calculatePeriodSummary(currentPeriod, settings, extraLogs)
     : null;
 
+  const savingCashFlow = useMemo(() => {
+    if (!summary) return null;
+    const pTxs = savingTransactions.filter((t) => t.period_key === periodKey);
+    return computeSavingCashFlow(summary, savingPlan, pTxs);
+  }, [summary, savingPlan, savingTransactions, periodKey]);
+
   // Period Navigation
-  const handlePrevPeriod = () => {
-    setPeriodKey((prev) => shiftPeriodKey(prev, -1));
+  const handlePrevPeriod = () => setPeriodKey((prev) => shiftPeriodKey(prev, -1));
+  const handleNextPeriod = () => setPeriodKey((prev) => shiftPeriodKey(prev, 1));
+
+  const handleJumpToPeriod = (targetKey: string) => {
+    setPeriodKey(targetKey);
+    setCurrentTab("dashboard");
   };
 
-  const handleNextPeriod = () => {
-    setPeriodKey((prev) => shiftPeriodKey(prev, 1));
-  };
-
-  // Actions
+  // Actions (all respect authMode)
   const handleSaveShiftCounts = async (counts: ShiftCounts, ratesSnapshot: ShiftRates) => {
     if (!currentPeriod) return;
-    await saveShiftCounts(currentPeriod.id, counts, ratesSnapshot);
+    await saveShiftCounts(currentPeriod.id, counts, ratesSnapshot, authMode);
+    await loadData();
+  };
+
+  const handleSyncCountsFromCalendar = async (partialCounts: Partial<ShiftCounts>) => {
+    if (!currentPeriod) return;
+    const merged: ShiftCounts = { ...currentPeriod.shift_counts, ...partialCounts };
+    await saveShiftCounts(currentPeriod.id, merged, currentPeriod.rates_snapshot, authMode);
     await loadData();
   };
 
   const handleSaveReconcile = async (actualSlip: number | null, note: string) => {
     if (!currentPeriod || !summary) return;
-
     let newStatus = currentPeriod.reconcile_status;
     if (actualSlip === null) {
       newStatus = "PENDING";
@@ -176,42 +261,75 @@ export default function Home() {
       else if (delta < 0) newStatus = "DISCREPANCY";
       else newStatus = "OVERPAID";
     }
-
-    await saveSlipReconcile(currentPeriod.id, actualSlip, note, newStatus);
+    await saveSlipReconcile(currentPeriod.id, actualSlip, note, newStatus, authMode);
     await loadData();
   };
 
   const handleToggleLogPaid = async (logId: string, isPaid: boolean) => {
-    await toggleExtraLogPaid(logId, isPaid);
+    await toggleExtraLogPaid(logId, isPaid, authMode);
     await loadData();
   };
 
   const handleDeleteLog = async (logId: string) => {
-    await deleteExtraLog(logId);
+    await deleteExtraLog(logId, authMode);
     await loadData();
   };
 
   const handleAddLog = async (log: Omit<ExtraLog, "id" | "created_at">) => {
-    await addExtraLog(log);
+    await addExtraLog(log, authMode);
     await loadData();
   };
 
   const handleSaveSettings = async (newSettings: UserSettings) => {
-    await saveUserSettings(newSettings);
+    await saveUserSettings(newSettings, authMode);
     setSettings(newSettings);
     await loadData();
   };
 
   const handleAddPreset = async (preset: Omit<ExtraPreset, "id" | "created_at">) => {
-    await addExtraPreset(preset);
-    const updatedPresets = await getExtraPresets(userId);
-    setPresets(updatedPresets);
+    await addExtraPreset(preset, authMode);
+    await loadData();
   };
 
   const handleDeletePreset = async (presetId: string) => {
-    await deleteExtraPreset(presetId);
-    const updatedPresets = await getExtraPresets(userId);
-    setPresets(updatedPresets);
+    await deleteExtraPreset(presetId, authMode);
+    await loadData();
+  };
+
+  const handleSaveSavingPlan = async (plan: SavingPlanConfig) => {
+    const saved = await saveSavingPlan(plan, authMode);
+    setSavingPlan(saved);
+  };
+
+  const handleSaveGoal = async (goal: NurseGoal) => {
+    await saveNurseGoal(goal, authMode);
+    await loadData();
+  };
+
+  const handleDeleteGoal = async (goalId: string) => {
+    await deleteNurseGoal(goalId, authMode);
+    await loadData();
+  };
+
+  const handleAddSavingTransaction = async (tx: Omit<SavingTransaction, "id" | "created_at">) => {
+    await addSavingTransaction(tx, authMode);
+    await loadData();
+  };
+
+  const handleDeleteSavingTransaction = async (txId: string) => {
+    await deleteSavingTransaction(txId, authMode);
+    await loadData();
+  };
+
+  const handleSaveScheduleDays = async (pKey: string, days: DayScheduleItem[]) => {
+    setSchedulesMap((prev) => ({ ...prev, [pKey]: days }));
+    await saveDailySchedule(pKey, days, authMode);
+  };
+
+  const handleSaveFatigueCounts = async (quickTurnaround: number, doubleShift: number) => {
+    if (!currentPeriod) return;
+    await saveFatigueCounts(currentPeriod.id, quickTurnaround, doubleShift, authMode);
+    await loadData();
   };
 
   const handleResetData = () => {
@@ -219,43 +337,47 @@ export default function Home() {
     loadData();
   };
 
-  const handleSaveGoal = async (goal: NurseGoal) => {
-    await saveNurseGoal(goal);
+  const handleConfirmMigration = async () => {
+    if (!migrationSnapshot) return;
+    await migrateLocalDataToCloud(migrationSnapshot);
+    setMigrationSnapshot(null);
+    liff.clearNewUserFlag();
     await loadData();
   };
 
-  const handleSelectGoal = async (goalId: string) => {
-    await setActiveNurseGoal(goalId);
-    await loadData();
+  const handleStartFresh = () => {
+    clearLocalDirtyFlag();
+    setMigrationSnapshot(null);
+    liff.clearNewUserFlag();
   };
 
-  const handleUpdateGoalAmount = async (goalId: string, addedOrNewAmount: number, isAbsolute?: boolean) => {
-    await updateGoalCurrentAmount(goalId, addedOrNewAmount, isAbsolute);
-    await loadData();
-  };
+  const pendingCount =
+    settings.enable_direct_wallet === false
+      ? 0
+      : extraLogs.filter((l) => l.payout_channel === "DIRECT" && !l.is_paid).length;
 
-  const handleSaveFatigueCounts = async (quickTurnaround: number, doubleShift: number) => {
-    if (!currentPeriod) return;
-    await saveFatigueCounts(currentPeriod.id, quickTurnaround, doubleShift);
-    await loadData();
-  };
-
-  const pendingCount = settings.enable_direct_wallet === false
-    ? 0
-    : extraLogs.filter((l) => l.payout_channel === "DIRECT" && !l.is_paid).length;
+  const hidePeriodSelector = currentTab === "analytics" || currentTab === "settings";
 
   return (
-    <div className={`min-h-screen ${theme === "dark" ? "dark" : ""} bg-[#e8f1f8] dark:bg-[#05080e] flex justify-center text-slate-900 dark:text-slate-100 selection:bg-sky-500 selection:text-white transition-colors duration-150`}>
-      {/* Mobile Shell Frame */}
+    <div
+      className={`min-h-screen ${
+        theme === "dark" ? "dark" : ""
+      } bg-[#e8f1f8] dark:bg-[#05080e] flex justify-center text-slate-900 dark:text-slate-100 selection:bg-sky-500 selection:text-white transition-colors duration-150`}
+    >
       <main className="w-full max-w-md min-h-screen bg-[#f1f6fb] dark:bg-[#080d16] flex flex-col relative border-x border-sky-100/90 dark:border-sky-950 shadow-sm transition-colors duration-150">
-        {/* Top Header */}
         <PeriodHeader
           periodInfo={periodInfo}
           onPrevPeriod={handlePrevPeriod}
           onNextPeriod={handleNextPeriod}
           onSelectPeriodKey={(key) => setPeriodKey(key)}
           displayName={settings.display_name || userDisplayName}
+          pictureUrl={liff.profile?.pictureUrl || settings.picture_url}
           isMock={liff.isMock}
+          authMode={authMode}
+          lineConfigured={liff.lineConfigured}
+          isLoggedIn={liff.isLoggedIn}
+          onLoginWithLine={liff.loginWithLine}
+          hidePeriodSelector={hidePeriodSelector}
           onOpenSettings={() => setCurrentTab("settings")}
           theme={theme}
           onToggleTheme={handleToggleTheme}
@@ -263,12 +385,13 @@ export default function Home() {
           onChangeFont={handleChangeFont}
         />
 
-        {/* Content Area */}
         <div className="flex-1 pb-24">
           {loading || !summary ? (
             <div className="flex flex-col items-center justify-center py-24 gap-2.5 text-slate-400">
               <div className="w-6 h-6 border-2 border-slate-300 dark:border-slate-700 border-t-sky-600 rounded-full animate-spin" />
-              <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">กำลังคำนวณยอดเวร...</p>
+              <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">
+                กำลังคำนวณยอดเวร...
+              </p>
             </div>
           ) : (
             <>
@@ -281,12 +404,55 @@ export default function Home() {
                   onOpenTally={() => setCurrentTab("tally")}
                   onOpenQuickAdd={() => setIsQuickAddOpen(true)}
                   onNavigateToWellness={() => setCurrentTab("wellness")}
+                  onNavigateToSavings={() => setCurrentTab("savings")}
+                  savedThisPeriod={savingCashFlow?.netSavedThisPeriod || 0}
+                  suggestedSavingThisPeriod={savingCashFlow?.suggestedSavingAmount || 0}
                   onSaveReconcile={handleSaveReconcile}
                   onToggleLogPaid={handleToggleLogPaid}
                   onDeleteLog={handleDeleteLog}
                   onSelectPeriodKey={(key) => setPeriodKey(key)}
-                  historySummary={historySummary}
                   userName={settings.display_name}
+                />
+              )}
+
+              {currentTab === "analytics" && (
+                <AnalyticsScreen
+                  periods={allPeriods}
+                  allLogs={allExtraLogs}
+                  settings={settings}
+                  authMode={authMode}
+                  isInClient={liff.isInClient}
+                  onJumpToPeriod={handleJumpToPeriod}
+                />
+              )}
+
+              {currentTab === "savings" && (
+                <SavingPlanScreen
+                  summary={summary}
+                  savingPlan={savingPlan}
+                  goals={goals}
+                  savingTransactions={savingTransactions}
+                  onSaveSavingPlan={handleSaveSavingPlan}
+                  onSaveGoal={handleSaveGoal}
+                  onDeleteGoal={handleDeleteGoal}
+                  onAddTransaction={handleAddSavingTransaction}
+                  onDeleteTransaction={handleDeleteSavingTransaction}
+                />
+              )}
+
+              {(currentTab === "schedule" || currentTab === "wellness") && currentPeriod && (
+                <ScheduleWellnessHub
+                  key={currentTab}
+                  initialSubTab={currentTab === "wellness" ? "wellness" : "calendar"}
+                  period={currentPeriod}
+                  summary={summary}
+                  goals={goals}
+                  savedScheduleDays={schedulesMap[periodKey] || null}
+                  onSaveScheduleDays={handleSaveScheduleDays}
+                  onSyncCountsFromCalendar={handleSyncCountsFromCalendar}
+                  onSaveFatigueCounts={handleSaveFatigueCounts}
+                  onNavigateToSavings={() => setCurrentTab("savings")}
+                  onBackToDashboard={() => setCurrentTab("dashboard")}
                 />
               )}
 
@@ -300,45 +466,6 @@ export default function Home() {
                 />
               )}
 
-              {currentTab === "wellness" && currentPeriod && (
-                <WellnessScreen
-                  summary={summary}
-                  goals={goals}
-                  onSaveGoal={handleSaveGoal}
-                  onSelectGoal={handleSelectGoal}
-                  onUpdateGoalAmount={handleUpdateGoalAmount}
-                  onSaveFatigueCounts={handleSaveFatigueCounts}
-                  onBackToDashboard={() => setCurrentTab("dashboard")}
-                />
-              )}
-
-              {currentTab === "schedule" && currentPeriod && (
-                <ScheduleScreen
-                  period={currentPeriod}
-                  summary={summary}
-                  historySummary={historySummary}
-                  userName={settings.display_name}
-                  allPeriodsForExport={historySummary.map((h) => ({
-                    period_key: h.periodKey,
-                    periodLabel: `รอบ ${h.labelTh}`,
-                    shiftRange: "-",
-                    expectedHospitalSlip: h.hospitalSlip,
-                    actualSlipAmount: h.isMatched ? h.hospitalSlip : null,
-                    deltaSlip: 0,
-                    slipStatusLabel: h.isMatched ? "ยอดตรงครบถ้วน" : "ตรวจสอบแล้ว",
-                    directIncome: h.directIncome,
-                    grandTotal: h.totalIncome,
-                    reconcile_note: "",
-                  }))}
-                  allLogsForExport={extraLogs.map((l) => ({
-                    ...l,
-                    period_label: periodKey,
-                    type_label: LOG_TYPE_CONFIG[l.log_type]?.label || l.log_type,
-                  }))}
-                  onBackToDashboard={() => setCurrentTab("dashboard")}
-                />
-              )}
-
               {currentTab === "settings" && (
                 <SettingsScreen
                   settings={settings}
@@ -348,6 +475,13 @@ export default function Home() {
                   onDeletePreset={handleDeletePreset}
                   onResetData={handleResetData}
                   isMock={liff.isMock}
+                  authMode={authMode}
+                  cloudConfigured={liff.cloudConfigured}
+                  lineConfigured={liff.lineConfigured}
+                  isLoggedIn={liff.isLoggedIn}
+                  pictureUrl={liff.profile?.pictureUrl || settings.picture_url}
+                  onLoginWithLine={liff.loginWithLine}
+                  onLogout={liff.logout}
                   theme={theme}
                   onToggleTheme={handleToggleTheme}
                   selectedFont={selectedFont}
@@ -359,14 +493,16 @@ export default function Home() {
           )}
         </div>
 
-        {/* Quick Add Bottom Sheet Modal */}
+        {/* Quick Add Sheet (2 modes: Work / Saving) */}
         {currentPeriod && (
           <QuickAddSheet
             isOpen={isQuickAddOpen}
             onClose={() => setIsQuickAddOpen(false)}
             periodId={currentPeriod.id}
+            periodKey={periodKey}
             lineUserId={userId}
             presets={presets}
+            goals={goals}
             enableDirectWallet={settings.enable_direct_wallet !== false}
             hourlyRate={
               (currentPeriod.rates_snapshot && currentPeriod.rates_snapshot.ot_hr) ||
@@ -374,10 +510,22 @@ export default function Home() {
               120
             }
             onAddLog={handleAddLog}
+            onAddSavingTransaction={handleAddSavingTransaction}
           />
         )}
 
-        {/* Fixed Bottom Navigation */}
+        {/* First-time LINE Login Migration Modal */}
+        {migrationSnapshot && (
+          <CloudMigrationModal
+            isOpen={Boolean(migrationSnapshot)}
+            snapshot={migrationSnapshot}
+            displayName={userDisplayName}
+            onMigrate={handleConfirmMigration}
+            onStartFresh={handleStartFresh}
+          />
+        )}
+
+        {/* Fixed 5-Tab Finance-First Bottom Navigation */}
         <BottomNav
           currentTab={currentTab}
           onSelectTab={setCurrentTab}

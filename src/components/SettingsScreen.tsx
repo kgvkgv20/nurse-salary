@@ -18,8 +18,11 @@ import {
   Type,
   ArrowLeft,
   Users,
+  Cloud,
+  LogIn,
+  LogOut,
 } from "lucide-react";
-import { ExtraPreset, ShiftCounts, ShiftRates, ShiftTimesMap, UserSettings } from "@/types";
+import { AuthMode, ExtraPreset, ShiftCounts, ShiftRates, ShiftTimesMap, UserSettings } from "@/types";
 import { formatBaht } from "@/lib/calculations";
 import { AVAILABLE_FONTS, DEFAULT_SHIFT_TIMES, SHIFT_CONFIG } from "@/lib/constants";
 
@@ -31,6 +34,13 @@ interface SettingsScreenProps {
   onDeletePreset: (presetId: string) => Promise<void>;
   onResetData: () => void;
   isMock: boolean;
+  authMode?: AuthMode;
+  cloudConfigured?: boolean;
+  lineConfigured?: boolean;
+  isLoggedIn?: boolean;
+  pictureUrl?: string;
+  onLoginWithLine?: () => void;
+  onLogout?: () => void;
   theme?: "light" | "dark";
   onToggleTheme?: () => void;
   selectedFont?: string;
@@ -46,6 +56,13 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   onDeletePreset,
   onResetData,
   isMock,
+  authMode = "local",
+  cloudConfigured = false,
+  lineConfigured = false,
+  isLoggedIn = false,
+  pictureUrl,
+  onLoginWithLine,
+  onLogout,
   theme = "light",
   onToggleTheme,
   selectedFont = "noto",
@@ -225,6 +242,78 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
       </div>
 
       {/* Theme Switcher Card */}
+      {/* LINE Account & Cloud Sync Card */}
+      <div className="bg-white dark:bg-[#0e1726] rounded-2xl p-4 border border-sky-100 dark:border-sky-900 shadow-2xs space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            {pictureUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={pictureUrl}
+                alt={displayName}
+                className="w-10 h-10 rounded-full object-cover border border-sky-200 dark:border-slate-700 shrink-0"
+              />
+            ) : (
+              <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                authMode === "cloud"
+                  ? "bg-emerald-50 dark:bg-emerald-950/70 text-emerald-600 dark:text-emerald-400"
+                  : "bg-sky-50 dark:bg-slate-800 text-sky-600 dark:text-sky-400"
+              }`}>
+                <Cloud className="w-5 h-5" />
+              </div>
+            )}
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                  บัญชี LINE & การซิงก์ Cloud
+                </span>
+                <span
+                  className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full border ${
+                    authMode === "cloud"
+                      ? "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950 dark:text-emerald-300 dark:border-emerald-800"
+                      : "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950 dark:text-amber-300 dark:border-amber-800"
+                  }`}
+                >
+                  {authMode === "cloud" ? "เชื่อมต่อแล้ว" : "โหมดในเครื่อง"}
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">
+                {authMode === "cloud"
+                  ? `ซิงก์ข้อมูลข้ามเครื่องบน Supabase Cloud แล้ว (${displayName})`
+                  : lineConfigured && cloudConfigured
+                  ? "ล็อกอินด้วย LINE เพื่อซิงก์ข้อมูลข้ามเครื่องและเก็บได้หลายปี"
+                  : "ยังไม่ได้ใส่คีย์ LINE / Supabase (ดูขั้นตอนตั้งค่าใน SETUP_LINE_SUPABASE.md)"}
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex gap-2">
+          {isLoggedIn && onLogout ? (
+            <button
+              type="button"
+              onClick={onLogout}
+              className="h-9 px-3 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-rose-50 hover:text-rose-600 text-slate-700 dark:text-slate-200 text-xs font-semibold flex items-center gap-1.5 transition-all"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>ออกจากระบบ LINE</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onLoginWithLine}
+              disabled={!lineConfigured}
+              className="h-10 flex-1 rounded-xl bg-[#06C755] hover:bg-[#05b34c] disabled:opacity-50 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-all shadow-2xs"
+            >
+              <LogIn className="w-4 h-4" />
+              <span>
+                {lineConfigured ? "เข้าสู่ระบบด้วย LINE" : "รอตั้งค่าคีย์ LINE & Supabase บน Vercel"}
+              </span>
+            </button>
+          )}
+        </div>
+      </div>
+
       <div className="bg-white dark:bg-[#0e1726] rounded-2xl p-4 border border-sky-100 dark:border-sky-900 shadow-2xs flex items-center justify-between">
         <div className="flex items-center gap-3">
           <div className="w-8 h-8 rounded-xl bg-sky-50 dark:bg-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300">

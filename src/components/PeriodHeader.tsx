@@ -12,8 +12,10 @@ import {
   X,
   Stethoscope,
   Settings,
+  Cloud,
+  LogIn,
 } from "lucide-react";
-import { PeriodInfo } from "@/types";
+import { AuthMode, PeriodInfo } from "@/types";
 import { THAI_MONTH_SHORT } from "@/lib/constants";
 
 interface PeriodHeaderProps {
@@ -22,7 +24,13 @@ interface PeriodHeaderProps {
   onNextPeriod: () => void;
   onSelectPeriodKey?: (newKey: string) => void;
   displayName: string;
+  pictureUrl?: string;
   isMock: boolean;
+  authMode?: AuthMode;
+  lineConfigured?: boolean;
+  isLoggedIn?: boolean;
+  onLoginWithLine?: () => void;
+  hidePeriodSelector?: boolean;
   onOpenSettings: () => void;
   theme: "light" | "dark";
   onToggleTheme: () => void;
@@ -36,12 +44,16 @@ export const PeriodHeader: React.FC<PeriodHeaderProps> = ({
   onNextPeriod,
   onSelectPeriodKey,
   displayName,
+  pictureUrl,
   isMock,
+  authMode = "local",
+  lineConfigured = false,
+  isLoggedIn = false,
+  onLoginWithLine,
+  hidePeriodSelector = false,
   onOpenSettings,
   theme,
   onToggleTheme,
-  selectedFont = "noto",
-  onChangeFont,
 }) => {
   const [isPickerOpen, setIsPickerOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
@@ -50,10 +62,13 @@ export const PeriodHeader: React.FC<PeriodHeaderProps> = ({
     setMounted(true);
   }, []);
 
-  // Parse current year & month from periodKey 'YYYY-MM'
   const [currentYear, currentMonthStr] = periodInfo.periodKey.split("-");
   const [pickerYear, setPickerYear] = useState<number>(parseInt(currentYear, 10));
   const currentMonthNum = parseInt(currentMonthStr, 10);
+
+  useEffect(() => {
+    setPickerYear(parseInt(currentYear, 10));
+  }, [currentYear]);
 
   const handleSelectMonth = (monthIndex: number) => {
     const monthFormatted = String(monthIndex + 1).padStart(2, "0");
@@ -67,7 +82,7 @@ export const PeriodHeader: React.FC<PeriodHeaderProps> = ({
   return (
     <header className="sticky top-0 z-30 bg-white/95 dark:bg-[#0e1726]/95 backdrop-blur-md border-b border-sky-100/80 dark:border-sky-950/80 px-4 pt-3 pb-3 transition-colors">
       {/* Top Bar: Brand, User & Theme Toggle */}
-      <div className="flex items-center justify-between mb-2.5">
+      <div className={`flex items-center justify-between ${hidePeriodSelector ? "" : "mb-2.5"}`}>
         <div className="flex items-center gap-2.5">
           <div className="w-9 h-9 rounded-xl bg-sky-50 dark:bg-sky-950/80 border border-sky-100 dark:border-sky-800/60 flex items-center justify-center text-sky-600 dark:text-sky-400 shadow-2xs">
             <Stethoscope className="w-4 h-4" strokeWidth={1.8} />
@@ -77,18 +92,37 @@ export const PeriodHeader: React.FC<PeriodHeaderProps> = ({
               <span className="text-sm font-semibold tracking-tight text-slate-900 dark:text-slate-100">
                 NursePay
               </span>
-              <span className="text-[10px] font-medium text-sky-700 dark:text-sky-300 bg-sky-50 dark:bg-sky-950/70 px-1.5 py-0.5 rounded border border-sky-100 dark:border-sky-800/60">
-                คำนวณค่าเวร
-              </span>
+              {authMode === "cloud" ? (
+                <span className="inline-flex items-center gap-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/70 px-1.5 py-0.5 rounded border border-emerald-200/70 dark:border-emerald-800/60">
+                  <Cloud className="w-2.5 h-2.5" />
+                  Cloud
+                </span>
+              ) : (
+                <span className="text-[10px] font-medium text-sky-700 dark:text-sky-300 bg-sky-50 dark:bg-sky-950/70 px-1.5 py-0.5 rounded border border-sky-100 dark:border-sky-800/60">
+                  v2.0
+                </span>
+              )}
             </div>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-tight">
-              กระทบยอดสลิป & เวรนอก
+              คำนวณค่าเวร & แพลนออมเงิน
             </p>
           </div>
         </div>
 
         <div className="flex items-center gap-1.5">
-          {/* Theme Switcher (Comfortable Mobile Touch Target) */}
+          {/* Quick LINE Login Pill when configured but not signed in */}
+          {lineConfigured && !isLoggedIn && onLoginWithLine && (
+            <button
+              onClick={onLoginWithLine}
+              className="h-9 px-2.5 rounded-xl bg-[#06C755] hover:bg-[#05b34c] active:scale-[0.96] text-white text-[11px] font-semibold flex items-center gap-1 transition-all shadow-2xs"
+              title="เข้าสู่ระบบด้วย LINE เพื่อซิงก์ Cloud"
+            >
+              <LogIn className="w-3.5 h-3.5" strokeWidth={2} />
+              <span>เข้า LINE</span>
+            </button>
+          )}
+
+          {/* Theme Switcher */}
           <button
             onClick={onToggleTheme}
             aria-label="สลับโหมดแสงสว่างหรือเวรดึก"
@@ -107,67 +141,75 @@ export const PeriodHeader: React.FC<PeriodHeaderProps> = ({
             onClick={onOpenSettings}
             data-testid="header-settings-btn"
             className="h-9 flex items-center gap-1.5 bg-sky-50/80 dark:bg-slate-800/80 hover:bg-sky-100 dark:hover:bg-slate-700 active:scale-[0.96] transition-all text-xs font-semibold px-2.5 rounded-xl border border-sky-100/90 dark:border-slate-700/60 text-slate-800 dark:text-slate-200 group"
-            title="ตั้งค่ารอบเวร เรตค่าเวร และระบบ"
+            title="ตั้งค่ารอบเวร เรตค่าเวร และบัญชี LINE"
           >
-            <User className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" strokeWidth={2} />
-            <span className="max-w-[75px] sm:max-w-[100px] truncate font-medium">{displayName}</span>
-            <Settings className="w-3 h-3 text-slate-400 group-hover:text-sky-600 dark:group-hover:text-sky-400 transition-colors" />
-            {isMock && (
-              <span className="w-1.5 h-1.5 rounded-full bg-amber-500" title="โหมดจำลอง (Mock)" />
+            {pictureUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={pictureUrl}
+                alt={displayName}
+                className="w-5 h-5 rounded-full object-cover border border-sky-200 dark:border-slate-600"
+              />
+            ) : (
+              <User className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" strokeWidth={2} />
             )}
+            <span className="max-w-[68px] sm:max-w-[96px] truncate font-medium">{displayName}</span>
+            <Settings className="w-3 h-3 text-slate-400 group-hover:text-sky-600 dark:group-hover:text-sky-400 transition-colors" />
+            <span
+              className={`w-1.5 h-1.5 rounded-full ${authMode === "cloud" ? "bg-emerald-500" : isMock ? "bg-amber-500" : "bg-sky-500"}`}
+              title={authMode === "cloud" ? "เชื่อมต่อ Supabase Cloud" : "โหมดข้อมูลในเครื่อง (Local)"}
+            />
           </button>
         </div>
       </div>
 
-      {/* Period Selector Bar (Card style with large touch buttons) */}
-      <div className="bg-[#f0f6fc] dark:bg-[#131d2e] rounded-xl p-1.5 border border-sky-100 dark:border-sky-900/60 flex items-center justify-between">
-        <button
-          onClick={onPrevPeriod}
-          aria-label="รอบเดือนก่อนหน้า"
-          className="w-10 h-9 rounded-lg hover:bg-white dark:hover:bg-slate-800 active:scale-[0.96] flex items-center justify-center text-slate-600 dark:text-slate-300 border border-transparent hover:border-sky-100 dark:hover:border-slate-700 transition-all"
-        >
-          <ChevronLeft className="w-4 h-4" strokeWidth={2} />
-        </button>
+      {/* Period Selector Bar (hidden on multi-year Analytics & Settings) */}
+      {!hidePeriodSelector && (
+        <div className="bg-[#f0f6fc] dark:bg-[#131d2e] rounded-xl p-1.5 border border-sky-100 dark:border-sky-900/60 flex items-center justify-between">
+          <button
+            onClick={onPrevPeriod}
+            aria-label="รอบเดือนก่อนหน้า"
+            className="w-10 h-9 rounded-lg hover:bg-white dark:hover:bg-slate-800 active:scale-[0.96] flex items-center justify-center text-slate-600 dark:text-slate-300 border border-transparent hover:border-sky-100 dark:hover:border-slate-700 transition-all"
+          >
+            <ChevronLeft className="w-4 h-4" strokeWidth={2} />
+          </button>
 
-        {/* Center: Month + Year Trigger */}
-        <button
-          onClick={() => setIsPickerOpen(true)}
-          className="flex-1 py-1 px-2 rounded-lg hover:bg-white/80 dark:hover:bg-slate-800/70 transition-all text-center"
-        >
-          <div className="flex items-center justify-center gap-1.5">
-            <Calendar className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" strokeWidth={1.8} />
-            <span className="text-sm font-bold text-slate-900 dark:text-slate-100">
-              {periodInfo.payoutMonthNameTh}
-            </span>
-            <span className="text-[10px] font-semibold text-sky-700 dark:text-sky-300 bg-sky-50 dark:bg-sky-950/80 px-2 py-0.5 rounded-full border border-sky-200/60 dark:border-sky-800">
-              รอบเงินออก
-            </span>
-          </div>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 font-medium">
-            รอบเวร: {periodInfo.shiftRangeLabelTh}
-          </p>
-        </button>
+          <button
+            onClick={() => setIsPickerOpen(true)}
+            className="flex-1 py-1 px-2 rounded-lg hover:bg-white/80 dark:hover:bg-slate-800/70 transition-all text-center"
+          >
+            <div className="flex items-center justify-center gap-1.5">
+              <Calendar className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" strokeWidth={1.8} />
+              <span className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                {periodInfo.payoutMonthNameTh}
+              </span>
+              <span className="text-[10px] font-semibold text-sky-700 dark:text-sky-300 bg-sky-50 dark:bg-sky-950/80 px-2 py-0.5 rounded-full border border-sky-200/60 dark:border-sky-800">
+                รอบเงินออก
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 font-medium">
+              รอบเวร: {periodInfo.shiftRangeLabelTh}
+            </p>
+          </button>
 
-        <button
-          onClick={onNextPeriod}
-          aria-label="รอบเดือนถัดไป"
-          className="w-10 h-9 rounded-lg hover:bg-white dark:hover:bg-slate-800 active:scale-[0.96] flex items-center justify-center text-slate-600 dark:text-slate-300 border border-transparent hover:border-sky-100 dark:hover:border-slate-700 transition-all"
-        >
-          <ChevronRight className="w-4 h-4" strokeWidth={2} />
-        </button>
-      </div>
+          <button
+            onClick={onNextPeriod}
+            aria-label="รอบเดือนถัดไป"
+            className="w-10 h-9 rounded-lg hover:bg-white dark:hover:bg-slate-800 active:scale-[0.96] flex items-center justify-center text-slate-600 dark:text-slate-300 border border-transparent hover:border-sky-100 dark:hover:border-slate-700 transition-all"
+          >
+            <ChevronRight className="w-4 h-4" strokeWidth={2} />
+          </button>
+        </div>
+      )}
 
       {/* Month Picker Mobile Bottom Sheet */}
       {mounted && isPickerOpen && createPortal(
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-150 p-0 sm:p-4 overflow-y-auto">
-          {/* Backdrop click to dismiss */}
           <div className="fixed inset-0" onClick={() => setIsPickerOpen(false)} />
 
           <div className="relative w-full max-w-md bg-white dark:bg-[#0e1726] rounded-t-3xl sm:rounded-2xl border-t sm:border border-sky-100 dark:border-sky-900 shadow-2xl flex flex-col max-h-[85dvh] sm:max-h-[80dvh] my-auto overflow-hidden animate-in slide-in-from-bottom duration-200 z-10">
-            {/* Grab Handle for mobile gesture affordance */}
             <div className="w-12 h-1 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mt-2.5 mb-1 sm:hidden" />
 
-            {/* Modal Header (Fixed at top) */}
             <div className="shrink-0 flex items-center justify-between px-5 py-3 border-b border-sky-100 dark:border-sky-900">
               <div className="flex items-center gap-2">
                 <div className="w-7 h-7 rounded-lg bg-sky-50 dark:bg-sky-900/80 flex items-center justify-center text-sky-600 dark:text-sky-400">
@@ -177,7 +219,7 @@ export const PeriodHeader: React.FC<PeriodHeaderProps> = ({
                   <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
                     เลือกรอบเดือนที่ต้องการดู
                   </h3>
-                  <p className="text-[10px] text-slate-500">สลับรอบเงินออกและรอบเวรของเดือนที่ผ่านมา</p>
+                  <p className="text-[10px] text-slate-500">สลับรอบเงินออกและย้อนดูข้อมูลได้ทุกปี</p>
                 </div>
               </div>
               <button
@@ -188,9 +230,7 @@ export const PeriodHeader: React.FC<PeriodHeaderProps> = ({
               </button>
             </div>
 
-            {/* Scrollable Modal Body */}
             <div className="flex-1 overflow-y-auto overscroll-contain px-5 py-3 space-y-3">
-              {/* Year Switcher */}
               <div className="flex items-center justify-between px-2 py-1.5 bg-sky-50/60 dark:bg-slate-800/60 rounded-xl border border-sky-100 dark:border-slate-700">
                 <button
                   onClick={() => setPickerYear((y) => y - 1)}
@@ -212,7 +252,6 @@ export const PeriodHeader: React.FC<PeriodHeaderProps> = ({
                 </button>
               </div>
 
-              {/* 12 Months Grid */}
               <div className="grid grid-cols-4 gap-2">
                 {THAI_MONTH_SHORT.map((mName, idx) => {
                   const isSelected =
@@ -241,7 +280,6 @@ export const PeriodHeader: React.FC<PeriodHeaderProps> = ({
               </div>
             </div>
 
-            {/* Modal Footer Quick Shortcuts (Fixed at bottom) */}
             <div className="shrink-0 px-5 py-3 pb-[max(1rem,env(safe-area-inset-bottom))] border-t border-sky-100 dark:border-sky-900 bg-white/95 dark:bg-[#0e1726]/95 backdrop-blur-xs flex items-center justify-between text-xs">
               <button
                 onClick={() => {
