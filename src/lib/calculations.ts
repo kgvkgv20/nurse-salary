@@ -2,14 +2,21 @@ import {
   ExtraLog,
   FatigueSafetyStats,
   GoalProgressInfo,
+  MonthlyAnalyticsRecord,
+  MultiYearAnalyticsSummary,
   NurseGoal,
   PayPeriod,
   PeriodInfo,
   PeriodSummary,
   ReconcileStatus,
+  SavingCashFlowSummary,
+  SavingGoalRoadmap,
+  SavingPlanConfig,
+  SavingTransaction,
   ShiftCounts,
   ShiftRates,
   UserSettings,
+  YearlyAnalyticsPoint,
 } from "@/types";
 import { DEFAULT_SHIFT_COUNTS, THAI_MONTH_FULL, THAI_MONTH_SHORT } from "./constants";
 
@@ -132,6 +139,30 @@ export function shiftPeriodKey(periodKey: string, deltaMonths: number): string {
   const year = d.getFullYear();
   const month = String(d.getMonth() + 1).padStart(2, "0");
   return `${year}-${month}`;
+}
+
+/**
+ * Dynamically determine the current payout periodKey ('YYYY-MM') based on today's date
+ * and the user's cutoff_start_day / payout_month_offset settings.
+ */
+export function getCurrentPeriodKey(
+  now: Date = new Date(),
+  cutoffStartDay: number = 21,
+  payoutMonthOffset: number = 1
+): string {
+  let refYear = now.getFullYear();
+  let refMonth = now.getMonth(); // 0-based
+
+  // If today is on/after cutoff day, shifts belong to the next cutoff cycle
+  if (cutoffStartDay > 1 && now.getDate() >= cutoffStartDay) {
+    refMonth += 1;
+  }
+
+  // Payout month adds payoutMonthOffset
+  const payoutDate = new Date(refYear, refMonth + payoutMonthOffset, 1);
+  const y = payoutDate.getFullYear();
+  const m = String(payoutDate.getMonth() + 1).padStart(2, "0");
+  return `${y}-${m}`;
 }
 
 /**
@@ -679,5 +710,418 @@ export function computeFatigueSafety(
     warnings,
     powerNapAdvice,
     clinicalSafetyTip,
+  };
+}
+
+// ==============================================================================
+// 3. MULTI-YEAR ANALYTICS ENGINE (สถิติรวมหลายปี & ค่าแรงจริง ฿/ชม.)
+// ==============================================================================
+export function computePeriodWorkHours(
+  period: PayPeriod,
+  settings: UserSettings,
+  periodLogs: ExtraLog[]
+): number {
+  const counts = period.shift_counts || DEFAULT_SHIFT_COUNTS;
+  const shiftTimes = settings.shift_times;
+  const rates = period.rates_snapshot || settings.default_rates;
+
+  const shiftHours =
+    (counts.m || 0) * (shiftTimes?.m?.hours ?? 8) +
+    (counts.a || 0) * (shiftTimes?.a?.hours ?? 8) +
+    (counts.n || 0) * (shiftTimes?.n?.hours ?? 8) +
+    (counts.ot_m || 0) * (shiftTimes?.ot_m?.hours ?? 8) +
+    (counts.ot_a || 0) * (shiftTimes?.ot_a?.hours ?? 8) +
+    (counts.ot_n || 0) * (shiftTimes?.ot_n?.hours ?? 8);
+
+  let extraHours = 0;
+  for (const log of periodLogs) {
+    if (log.log_type === "OT_HOURLY") {
+      const match = (log.title_note || "").match(/(\d+)\s*(?:ชม|ชั่วโมง)/);
+      if (match) {
+        extraHours += parseInt(match[1], 10);
+      } else {
+        const hrRate = rates.ot_hr || 120;
+        extraHours += Math.max(1, Math.round((Number(log.amount) || 0) / hrRate));
+      }
+    } else if (log.log_type === "COVER_PEER" || log.log_type === "EXTERNAL_CLINIC") {
+      extraHours += 8;
+    }
+  }
+
+  return shiftHours + extraHours;
+}
+
+export function buildMonthlyAnalyticsRecord(
+  period: PayPeriod,
+  settings: UserSettings,
+  periodLogs: ExtraLog[]
+): MonthlyAnalyticsRecord {
+  const rates = period.rates_snapshot || settings.default_rates;
+  const counts = period.shift_counts || DEFAULT_SHIFT_COUNTS;
+  const [year = "2026", monthStr = "01"] = period.period_key.split("-");
+  const month = Math.max(1, Math.min(12, parseInt(monthStr, 10) || 1));
+  const thaiYearShort = String((parseInt(year, 10) + 543) % 100).padStart(2, "0");
+
+  const normalShiftPay =
+    (counts.m || 0) * (rates.m || 0) +
+    (counts.a || 0) * (rates.a || 0) +
+    (counts.n || 0) * (rates.n || 0);
+
+  const otShiftPay =
+    (counts.ot_m || 0) * (rates.ot_m || 0) +
+    (counts.ot_a || 0) * (rates.ot_a || 0) +
+    (counts.ot_n || 0) * (rates.ot_n || 0) +
+    (counts.holiday || 0) * (rates.holiday || 0);
+
+  let extraHosp = 0;
+  let deductPay = 0;
+  let directIncome = 0;
+
+  for (const log of periodLogs) {
+    const amt = Number(log.amount) || 0;
+    if (log.payout_channel === "HOSPITAL") {
+      if (log.log_type === "SELL_SHIFT") deductPay += amt;
+      else extraHosp += amt;
+    } else if (settings.enable_direct_wallet !== false) {
+      directIncome += amt;
+    }
+  }
+
+  const otPay = otShiftPay + extraHosp;
+  const baseSalary = settings.include_base_salary ? Number(settings.base_salary) || 0 : 0;
+  const hospitalSlip = normalShiftPay + otPay - deductPay + baseSalary;
+  const totalIncome = hospitalSlip + directIncome;
+
+  const actualSlipAmount =
+    period.actual_slip_amount !== null && period.actual_slip_amount !== undefined
+      ? Number(period.actual_slip_amount)
+      : null;
+
+  let deltaSlip = 0;
+  let slipStatus: ReconcileStatus = "PENDING";
+  if (actualSlipAmount !== null) {
+    deltaSlip = actualSlipAmount - hospitalSlip;
+    if (Math.abs(deltaSlip) < 0.01) slipStatus = "MATCHED";
+    else if (deltaSlip < 0) slipStatus = "DISCREPANCY";
+    else slipStatus = "OVERPAID";
+  }
+
+  const totalHours = computePeriodWorkHours(period, settings, periodLogs);
+  const effectiveHourlyRate = totalHours > 0 ? Math.round(totalIncome / totalHours) : 0;
+
+  return {
+    periodKey: period.period_key,
+    year,
+    month,
+    labelShort: THAI_MONTH_SHORT[month - 1],
+    labelTh: `${THAI_MONTH_SHORT[month - 1]} ${thaiYearShort}`,
+    normalShiftPay,
+    otPay,
+    deductPay,
+    directIncome,
+    baseSalary,
+    hospitalSlip,
+    totalIncome,
+    actualSlipAmount,
+    deltaSlip,
+    slipStatus,
+    shiftCounts: { ...DEFAULT_SHIFT_COUNTS, ...counts },
+    totalHours,
+    effectiveHourlyRate,
+    isMatched: slipStatus === "MATCHED",
+  };
+}
+
+export function computeMultiYearAnalytics(
+  periods: PayPeriod[],
+  allLogs: ExtraLog[],
+  settings: UserSettings,
+  selectedYear: string = "all"
+): MultiYearAnalyticsSummary {
+  const logsByPeriod = new Map<string, ExtraLog[]>();
+  for (const log of allLogs) {
+    const arr = logsByPeriod.get(log.period_id) || [];
+    arr.push(log);
+    logsByPeriod.set(log.period_id, arr);
+  }
+
+  const allRecords = periods
+    .map((p) => buildMonthlyAnalyticsRecord(p, settings, logsByPeriod.get(p.id) || []))
+    .sort((a, b) => a.periodKey.localeCompare(b.periodKey));
+
+  const yearSet = new Set<string>();
+  for (const r of allRecords) {
+    yearSet.add(r.year);
+  }
+  const availableYears = Array.from(yearSet).sort((a, b) => b.localeCompare(a));
+
+  const activeRecords =
+    selectedYear === "all"
+      ? allRecords
+      : allRecords.filter((r) => r.year === selectedYear);
+
+  let points: YearlyAnalyticsPoint[] = [];
+  if (selectedYear === "all") {
+    const yearMap = new Map<string, MonthlyAnalyticsRecord[]>();
+    for (const r of allRecords) {
+      const list = yearMap.get(r.year) || [];
+      list.push(r);
+      yearMap.set(r.year, list);
+    }
+    points = Array.from(yearMap.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([yr, recs]) => {
+        const normalShiftPay = recs.reduce((s, r) => s + r.normalShiftPay, 0);
+        const otPay = recs.reduce((s, r) => s + r.otPay, 0);
+        const directIncome = recs.reduce((s, r) => s + r.directIncome, 0);
+        const baseSalary = recs.reduce((s, r) => s + r.baseSalary, 0);
+        const totalIncome = recs.reduce((s, r) => s + r.totalIncome, 0);
+        const totalHours = recs.reduce((s, r) => s + r.totalHours, 0);
+        return {
+          key: yr,
+          label: String(parseInt(yr, 10) + 543),
+          subLabel: `${recs.length} รอบ`,
+          normalShiftPay,
+          otPay,
+          directIncome,
+          baseSalary,
+          totalIncome,
+          totalHours,
+          effectiveHourlyRate: totalHours > 0 ? Math.round(totalIncome / totalHours) : 0,
+          periodCount: recs.length,
+        };
+      });
+  } else {
+    points = activeRecords.map((r) => ({
+      key: r.periodKey,
+      label: r.labelShort,
+      subLabel: r.labelTh,
+      normalShiftPay: r.normalShiftPay,
+      otPay: r.otPay,
+      directIncome: r.directIncome,
+      baseSalary: r.baseSalary,
+      totalIncome: r.totalIncome,
+      totalHours: r.totalHours,
+      effectiveHourlyRate: r.effectiveHourlyRate,
+      periodCount: 1,
+    }));
+  }
+
+  const totalNormalShiftPay = activeRecords.reduce((s, r) => s + r.normalShiftPay, 0);
+  const totalOtPay = activeRecords.reduce((s, r) => s + r.otPay, 0);
+  const totalDirectIncome = activeRecords.reduce((s, r) => s + r.directIncome, 0);
+  const totalBaseSalary = activeRecords.reduce((s, r) => s + r.baseSalary, 0);
+  const totalHospitalSlip = activeRecords.reduce((s, r) => s + r.hospitalSlip, 0);
+  const totalIncome = activeRecords.reduce((s, r) => s + r.totalIncome, 0);
+  const totalHours = activeRecords.reduce((s, r) => s + r.totalHours, 0);
+  const monthsCount = activeRecords.length;
+  const avgMonthlyIncome = monthsCount > 0 ? Math.round(totalIncome / monthsCount) : 0;
+  const effectiveHourlyRate = totalHours > 0 ? Math.round(totalIncome / totalHours) : 0;
+
+  let peakPoint: YearlyAnalyticsPoint | null = null;
+  for (const pt of points) {
+    if (!peakPoint || pt.totalIncome > peakPoint.totalIncome) {
+      peakPoint = pt;
+    }
+  }
+
+  // Year-over-Year change comparing avg monthly income against previous year
+  let yoyChangePercent: number | null = null;
+  if (selectedYear !== "all") {
+    const prevYear = String(parseInt(selectedYear, 10) - 1);
+    const prevRecords = allRecords.filter((r) => r.year === prevYear);
+    if (prevRecords.length > 0 && monthsCount > 0) {
+      const prevAvg = prevRecords.reduce((s, r) => s + r.totalIncome, 0) / prevRecords.length;
+      if (prevAvg > 0) {
+        yoyChangePercent = Math.round(((avgMonthlyIncome - prevAvg) / prevAvg) * 1000) / 10;
+      }
+    }
+  }
+
+  const shiftTotals: ShiftCounts = { ...DEFAULT_SHIFT_COUNTS };
+  let matchedCount = 0;
+  let reconciledCount = 0;
+  for (const r of activeRecords) {
+    shiftTotals.m += r.shiftCounts.m || 0;
+    shiftTotals.a += r.shiftCounts.a || 0;
+    shiftTotals.n += r.shiftCounts.n || 0;
+    shiftTotals.ot_m += r.shiftCounts.ot_m || 0;
+    shiftTotals.ot_a += r.shiftCounts.ot_a || 0;
+    shiftTotals.ot_n += r.shiftCounts.ot_n || 0;
+    shiftTotals.holiday += r.shiftCounts.holiday || 0;
+    if (r.actualSlipAmount !== null) {
+      reconciledCount++;
+      if (r.isMatched) matchedCount++;
+    }
+  }
+
+  const totalOtShifts = shiftTotals.ot_m + shiftTotals.ot_a + shiftTotals.ot_n + shiftTotals.holiday;
+
+  return {
+    availableYears,
+    selectedYear,
+    points,
+    monthlyRecords: [...activeRecords].sort((a, b) => b.periodKey.localeCompare(a.periodKey)),
+    totalIncome,
+    totalHospitalSlip,
+    totalNormalShiftPay,
+    totalOtPay,
+    totalDirectIncome,
+    totalBaseSalary,
+    avgMonthlyIncome,
+    peakPoint,
+    yoyChangePercent,
+    totalHours,
+    effectiveHourlyRate,
+    shiftTotals,
+    totalOtShifts,
+    matchedCount,
+    reconciledCount,
+    monthsCount,
+  };
+}
+
+// ==============================================================================
+// 4. SAVING PLAN & CASH FLOW ENGINE (แพลนการเก็บเงินผูกวันเงินออก)
+// ==============================================================================
+export function computeSavingCashFlow(
+  summary: PeriodSummary,
+  savingPlan: SavingPlanConfig,
+  periodTransactions: SavingTransaction[]
+): SavingCashFlowSummary {
+  const normalShiftPay =
+    summary.shiftTotals.m.total +
+    summary.shiftTotals.a.total +
+    summary.shiftTotals.n.total;
+
+  const otIncomeForPlan =
+    summary.shiftTotals.ot_m.total +
+    summary.shiftTotals.ot_a.total +
+    summary.shiftTotals.ot_n.total +
+    summary.shiftTotals.holiday.total +
+    summary.extraHospitalSum;
+
+  const directIncomeForPlan =
+    summary.settings.enable_direct_wallet === false ? 0 : summary.directTotalSum;
+
+  const baseSalaryForPlan = savingPlan.include_base_salary
+    ? Number(summary.settings.base_salary) || 0
+    : 0;
+
+  const normalIncomeForPlan = Math.max(0, normalShiftPay + baseSalaryForPlan - summary.deductHospitalSum);
+  const totalIncomeForPlan = Math.max(0, normalIncomeForPlan + otIncomeForPlan + directIncomeForPlan);
+
+  const fixedExpensesTotal = (savingPlan.fixed_expenses || []).reduce(
+    (sum, item) => sum + (Number(item.amount) || 0),
+    0
+  );
+
+  const freeCashFlow = totalIncomeForPlan - fixedExpensesTotal;
+
+  let rawSuggested = 0;
+  if (savingPlan.strategy === "ot_boost") {
+    rawSuggested =
+      (normalIncomeForPlan * (Number(savingPlan.income_percent) || 0)) / 100 +
+      ((otIncomeForPlan + directIncomeForPlan) * (Number(savingPlan.ot_percent) || 0)) / 100;
+  } else if (savingPlan.strategy === "percent_total") {
+    rawSuggested = (totalIncomeForPlan * (Number(savingPlan.income_percent) || 0)) / 100;
+  } else {
+    rawSuggested = Number(savingPlan.fixed_monthly_saving) || 0;
+  }
+
+  // Round to clean 100-baht feel or integer baht
+  const suggestedSavingAmount = Math.max(0, Math.round(rawSuggested));
+
+  const savedThisPeriod = periodTransactions
+    .filter((t) => t.tx_type === "DEPOSIT")
+    .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
+
+  const withdrawnThisPeriod = periodTransactions
+    .filter((t) => t.tx_type === "WITHDRAW")
+    .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
+
+  const netSavedThisPeriod = savedThisPeriod - withdrawnThisPeriod;
+  const remainingToPlan = Math.max(0, suggestedSavingAmount - netSavedThisPeriod);
+  const isPlanCompleted = suggestedSavingAmount > 0 && netSavedThisPeriod >= suggestedSavingAmount;
+
+  return {
+    totalIncomeForPlan,
+    normalIncomeForPlan,
+    otIncomeForPlan,
+    directIncomeForPlan,
+    baseSalaryForPlan,
+    fixedExpensesTotal,
+    freeCashFlow,
+    suggestedSavingAmount,
+    savedThisPeriod,
+    withdrawnThisPeriod,
+    netSavedThisPeriod,
+    remainingToPlan,
+    isPlanCompleted,
+  };
+}
+
+export function computeGoalRoadmap(
+  goal: NurseGoal,
+  avgOtRate: number = 750,
+  suggestedMonthlyForGoal: number = 0,
+  now: Date = new Date()
+): SavingGoalRoadmap {
+  const base = computeGoalProgress(goal, avgOtRate);
+  const safeRate = avgOtRate > 0 ? avgOtRate : 750;
+
+  let monthsRemaining: number | null = null;
+  let requiredMonthlySaving = 0;
+  let requiredOtShiftsPerMonth = 0;
+  let estimatedCompletionLabel: string | null = null;
+  let isOnTrack: boolean | null = null;
+
+  if (base.remainingAmount <= 0) {
+    monthsRemaining = 0;
+    requiredMonthlySaving = 0;
+    requiredOtShiftsPerMonth = 0;
+    estimatedCompletionLabel = "ถึงเป้าหมายแล้ว 🎉";
+    isOnTrack = true;
+    return {
+      ...base,
+      monthsRemaining,
+      requiredMonthlySaving,
+      requiredOtShiftsPerMonth,
+      estimatedCompletionLabel,
+      isOnTrack,
+    };
+  }
+
+  if (goal.targetDate) {
+    const target = new Date(goal.targetDate);
+    if (!isNaN(target.getTime())) {
+      const diffMonths =
+        (target.getFullYear() - now.getFullYear()) * 12 +
+        (target.getMonth() - now.getMonth());
+      monthsRemaining = Math.max(1, diffMonths);
+      requiredMonthlySaving = Math.ceil(base.remainingAmount / monthsRemaining);
+      requiredOtShiftsPerMonth = Math.ceil(requiredMonthlySaving / safeRate);
+      if (suggestedMonthlyForGoal > 0) {
+        isOnTrack = suggestedMonthlyForGoal >= requiredMonthlySaving;
+      }
+      estimatedCompletionLabel = `${THAI_MONTH_SHORT[target.getMonth()]} ${String((target.getFullYear() + 543) % 100).padStart(2, "0")}`;
+    }
+  }
+
+  if (!estimatedCompletionLabel && suggestedMonthlyForGoal > 0) {
+    const estMonths = Math.ceil(base.remainingAmount / suggestedMonthlyForGoal);
+    const estDate = new Date(now.getFullYear(), now.getMonth() + estMonths, 1);
+    estimatedCompletionLabel = `~${estMonths} เดือน (${THAI_MONTH_SHORT[estDate.getMonth()]} ${String((estDate.getFullYear() + 543) % 100).padStart(2, "0")})`;
+    requiredMonthlySaving = Math.round(suggestedMonthlyForGoal);
+    requiredOtShiftsPerMonth = Math.ceil(requiredMonthlySaving / safeRate);
+  }
+
+  return {
+    ...base,
+    monthsRemaining,
+    requiredMonthlySaving,
+    requiredOtShiftsPerMonth,
+    estimatedCompletionLabel,
+    isOnTrack,
   };
 }

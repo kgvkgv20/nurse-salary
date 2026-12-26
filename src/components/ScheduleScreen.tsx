@@ -3,65 +3,23 @@
 import React, { useState, useEffect } from "react";
 import {
   CalendarDays,
-  Calendar,
   Sparkles,
-  Sun,
-  Sunset,
-  Moon,
-  Clock,
-  CheckCircle2,
-  AlertTriangle,
-  Download,
-  BarChart3,
-  Percent,
-  TrendingUp,
-  FileSpreadsheet,
-  ArrowLeft,
-  ChevronLeft,
-  ChevronRight,
-  Info,
-  Coffee,
-  Heart,
   Plane,
-  Home,
   Check,
-  Edit2,
-  RotateCcw,
+  ArrowLeft,
+  RefreshCw,
 } from "lucide-react";
-import { ExtraLog, PayPeriod, PeriodSummary, ShiftCounts } from "@/types";
-import { formatBaht, formatThaiDate, estimateThaiTax, computePeriodInfo } from "@/lib/calculations";
+import { DayScheduleItem, PayPeriod, PeriodSummary, ShiftCounts, ShiftTypeTag } from "@/types";
+import { formatThaiDate, computePeriodInfo } from "@/lib/calculations";
 import { THAI_MONTH_SHORT } from "@/lib/constants";
-import { openExternalUrl } from "@/lib/liff";
 
 interface ScheduleScreenProps {
   period: PayPeriod;
   summary: PeriodSummary;
-  historySummary: {
-    periodKey: string;
-    labelTh: string;
-    hospitalSlip: number;
-    directIncome: number;
-    totalIncome: number;
-    isMatched: boolean;
-  }[];
-  allPeriodsForExport: any[];
-  allLogsForExport: any[];
-  userName: string;
+  savedScheduleDays?: DayScheduleItem[] | null;
+  onSaveScheduleDays?: (periodKey: string, days: DayScheduleItem[]) => Promise<void>;
+  onSyncCountsFromCalendar?: (counts: Partial<ShiftCounts>) => Promise<void>;
   onBackToDashboard?: () => void;
-}
-
-export type ShiftTypeTag = "OFF" | "M" | "A" | "N" | "DOUBLE" | "QUICK" | "SPLIT";
-
-export interface DayScheduleItem {
-  dateStr: string; // YYYY-MM-DD
-  dayNum: number;
-  monthNum: number;
-  yearNum: number;
-  dayOfWeekThai: string;
-  isWeekend: boolean;
-  shiftType: ShiftTypeTag;
-  label: string;
-  note?: string;
 }
 
 const SHIFT_OPTIONS: {
@@ -133,17 +91,15 @@ const SHIFT_OPTIONS: {
 export const ScheduleScreen: React.FC<ScheduleScreenProps> = ({
   period,
   summary,
-  historySummary,
-  allPeriodsForExport,
-  allLogsForExport,
-  userName,
+  savedScheduleDays,
+  onSaveScheduleDays,
+  onSyncCountsFromCalendar,
   onBackToDashboard,
 }) => {
   const [scheduleDays, setScheduleDays] = useState<DayScheduleItem[]>([]);
   const [selectedDay, setSelectedDay] = useState<DayScheduleItem | null>(null);
-  const [isExporting, setIsExporting] = useState<boolean>(false);
-  const [chartRange, setChartRange] = useState<"6m" | "12m">("12m");
   const [dayNoteInput, setDayNoteInput] = useState<string>("");
+  const [syncedToast, setSyncedToast] = useState<boolean>(false);
 
   const periodInfo = computePeriodInfo(
     period.period_key,
@@ -205,6 +161,11 @@ export const ScheduleScreen: React.FC<ScheduleScreenProps> = ({
       dayIndex++;
     }
 
+    if (savedScheduleDays && Array.isArray(savedScheduleDays) && savedScheduleDays.length === days.length) {
+      setScheduleDays(savedScheduleDays);
+      return;
+    }
+
     if (saved) {
       try {
         const parsed = JSON.parse(saved);
@@ -218,7 +179,7 @@ export const ScheduleScreen: React.FC<ScheduleScreenProps> = ({
     }
 
     setScheduleDays(days);
-  }, [period.id, period.period_key, period.start_date, period.end_date]);
+  }, [period.id, period.period_key, period.start_date, period.end_date, savedScheduleDays]);
 
   const handleUpdateShiftType = (dateStr: string, newType: ShiftTypeTag, note?: string) => {
     const nextDays = scheduleDays.map((item) => {
@@ -236,10 +197,28 @@ export const ScheduleScreen: React.FC<ScheduleScreenProps> = ({
 
     setScheduleDays(nextDays);
     localStorage.setItem(`nursepay_schedule_${period.period_key}`, JSON.stringify(nextDays));
+    if (onSaveScheduleDays) {
+      void onSaveScheduleDays(period.period_key, nextDays);
+    }
     if (selectedDay && selectedDay.dateStr === dateStr) {
       const updated = nextDays.find((d) => d.dateStr === dateStr);
       setSelectedDay(updated || null);
     }
+  };
+
+  const handleSyncToTally = async () => {
+    if (!onSyncCountsFromCalendar) return;
+    const m = scheduleDays.filter((d) => d.shiftType === "M" || d.shiftType === "SPLIT").length;
+    const a = scheduleDays.filter((d) => d.shiftType === "A" || d.shiftType === "QUICK").length;
+    const n = scheduleDays.filter((d) => d.shiftType === "N").length;
+    const ot_a = scheduleDays.filter((d) => d.shiftType === "DOUBLE").length;
+    const ot_n = scheduleDays.filter((d) => d.shiftType === "SPLIT").length;
+    if (!window.confirm(`ต้องการอัปเดตยอดเวรตามปฏิทินนี้ไปที่รอบ ${periodInfo.payoutMonthNameTh} หรือไม่?\n(บ่าย ${a}, ดึก ${n}, OT บ่าย ${ot_a}, OT ดึก ${ot_n})`)) {
+      return;
+    }
+    await onSyncCountsFromCalendar({ m, a, n, ot_a, ot_n });
+    setSyncedToast(true);
+    setTimeout(() => setSyncedToast(false), 2500);
   };
 
   const handleSaveDayNote = (dateStr: string, noteText: string) => {
@@ -324,66 +303,6 @@ export const ScheduleScreen: React.FC<ScheduleScreenProps> = ({
     }
   }
 
-  // Annual Tax Calculation
-  const currentYear = period.period_key.split("-")[0];
-  const yearHistory = historySummary.filter((h) => h.periodKey.startsWith(currentYear));
-  const annualGross = yearHistory.reduce((sum, h) => sum + h.totalIncome, 0);
-  const tax = estimateThaiTax(annualGross);
-
-  const handleExportExcel = async (exportAll: boolean = false) => {
-    try {
-      setIsExporting(true);
-      const res = await fetch("/api/export-excel", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          periods: exportAll ? allPeriodsForExport : [
-            {
-              period_key: summary.period.period_key,
-              periodLabel: `รอบ ${summary.period.period_key}`,
-              shiftRange: `${formatThaiDate(summary.period.start_date, false)} - ${formatThaiDate(summary.period.end_date, true)}`,
-              counts: summary.period.shift_counts,
-              expectedHospitalSlip: summary.expectedHospitalSlip,
-              actualSlipAmount: summary.actualSlipAmount,
-              deltaSlip: summary.deltaSlip,
-              slipStatusLabel:
-                summary.slipStatus === "MATCHED"
-                  ? "ยอดตรงครบถ้วน"
-                  : summary.slipStatus === "DISCREPANCY"
-                  ? `ขาด ${formatBaht(Math.abs(summary.deltaSlip))} บ.`
-                  : summary.slipStatus === "OVERPAID"
-                  ? `เกิน +${formatBaht(summary.deltaSlip)} บ.`
-                  : "รอตรวจสลิป",
-              directIncome: summary.directTotalSum,
-              grandTotal: summary.grandTotal,
-              reconcile_note: summary.period.reconcile_note,
-            },
-          ],
-          logs: exportAll ? allLogsForExport : summary.extraLogs,
-          userName,
-          periodKey: exportAll ? "all" : summary.period.period_key,
-        }),
-      });
-
-      if (!res.ok) throw new Error("Export failed");
-      const blob = await res.blob();
-      const downloadUrl = window.URL.createObjectURL(blob);
-      const filename = `สรุปตารางเวร_${userName}_${exportAll ? "ทั้งปี" : summary.period.period_key}.xlsx`;
-      const link = document.createElement("a");
-      link.href = downloadUrl;
-      link.download = filename;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      window.URL.revokeObjectURL(downloadUrl);
-    } catch (err) {
-      console.error(err);
-      alert("ไม่สามารถสร้างไฟล์ Excel ได้ กรุณาลองใหม่อีกครั้ง");
-    } finally {
-      setIsExporting(false);
-    }
-  };
-
   return (
     <div className="pb-28 pt-2 px-4 space-y-3.5 animate-in fade-in duration-200">
       {/* Title Bar */}
@@ -394,10 +313,10 @@ export const ScheduleScreen: React.FC<ScheduleScreenProps> = ({
           </div>
           <div>
             <div className="flex items-center gap-1.5">
-              <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                ปฏิทินตรวจนับวันหยุด (Off-Day Planner)
+              <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 leading-tight">
+                ปฏิทินตรวจนับวันหยุด
               </h2>
-              <span className="text-[10px] font-semibold bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 px-2 py-0.5 rounded-full border border-emerald-200/60 dark:border-emerald-800">
+              <span className="text-[10px] font-semibold bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 px-2 py-0.5 rounded-full border border-emerald-200/60 dark:border-emerald-800 whitespace-nowrap shrink-0">
                 {offDays} วันหยุด
               </span>
             </div>
@@ -410,10 +329,10 @@ export const ScheduleScreen: React.FC<ScheduleScreenProps> = ({
         {onBackToDashboard && (
           <button
             onClick={onBackToDashboard}
-            className="h-8 px-2.5 rounded-lg bg-sky-50 dark:bg-slate-800 hover:bg-sky-100 text-sky-800 dark:text-sky-300 text-xs font-medium border border-sky-200/80 dark:border-slate-700 active:scale-95 transition-all flex items-center gap-1"
+            className="h-8 px-2.5 rounded-lg bg-sky-50 dark:bg-slate-800 hover:bg-sky-100 text-sky-800 dark:text-sky-300 text-xs font-medium border border-sky-200/80 dark:border-slate-700 active:scale-95 transition-all flex items-center gap-1 whitespace-nowrap shrink-0"
           >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span>กลับสรุปเงิน</span>
+            <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+            <span>สรุปเงิน</span>
           </button>
         )}
       </div>
@@ -447,8 +366,8 @@ export const ScheduleScreen: React.FC<ScheduleScreenProps> = ({
             </div>
           </div>
 
-          <span className="text-xs font-bold text-emerald-800 dark:text-emerald-300 bg-emerald-100/70 dark:bg-emerald-950/80 px-2.5 py-1 rounded-xl border border-emerald-200 dark:border-emerald-800">
-            {offDays} วันหยุด / {totalDays} วัน
+          <span className="text-xs font-bold text-emerald-800 dark:text-emerald-300 bg-emerald-100/70 dark:bg-emerald-950/80 px-2.5 py-1 rounded-xl border border-emerald-200 dark:border-emerald-800 whitespace-nowrap shrink-0 tabular-nums">
+            {offDays}/{totalDays} วัน
           </span>
         </div>
 
@@ -708,82 +627,28 @@ export const ScheduleScreen: React.FC<ScheduleScreenProps> = ({
       )}
 
       {/* ------------------------------------------------------------- */}
-      {/* 5. ANNUAL INCOME & TAX & EXCEL REPORT SECTION */}
+      {/* 5. 1-CLICK SYNC TO SHIFT TALLY (Analytics moved to tab 2)     */}
       {/* ------------------------------------------------------------- */}
-      <div className="bg-white dark:bg-[#0e1726] rounded-2xl p-4 border border-sky-100 dark:border-sky-900 shadow-2xs">
-        <div className="flex items-center justify-between mb-3">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-xl bg-indigo-50 dark:bg-indigo-950/80 border border-indigo-200/70 dark:border-indigo-800/60 flex items-center justify-center text-indigo-600 dark:text-indigo-400">
-              <BarChart3 className="w-4 h-4" />
-            </div>
-            <div>
-              <h3 className="text-xs font-bold text-slate-900 dark:text-slate-100">
-                สถิติรายได้สะสม & ประมาณการภาษี
-              </h3>
-              <p className="text-[10px] text-slate-500">ปีภาษี {parseInt(currentYear, 10) + 543} (ภ.ง.ด. 91)</p>
-            </div>
+      {onSyncCountsFromCalendar && (
+        <div className="bg-white dark:bg-[#0e1726] rounded-2xl p-4 border border-sky-100 dark:border-sky-900 shadow-2xs flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h3 className="text-xs font-bold text-slate-900 dark:text-slate-100">
+              ซิงค์ยอดเวรจากปฏิทินไปหน้านับเวร
+            </h3>
+            <p className="text-[10px] text-slate-500 mt-0.5">
+              นับกะจากปฏิทินนี้ไปเติมให้อัตโนมัติ ไม่ต้องกรอกซ้ำ
+            </p>
           </div>
-
-          <div className="flex items-center gap-1 bg-[#f0f6fc] dark:bg-slate-800 p-0.5 rounded-lg border border-sky-100 dark:border-slate-700">
-            <button
-              onClick={() => setChartRange("6m")}
-              className={`text-[10px] font-semibold px-2 py-0.5 rounded-md transition-colors ${
-                chartRange === "6m" ? "bg-white dark:bg-slate-700 text-sky-700 dark:text-sky-300 shadow-xs" : "text-slate-500"
-              }`}
-            >
-              6 ด.
-            </button>
-            <button
-              onClick={() => setChartRange("12m")}
-              className={`text-[10px] font-semibold px-2 py-0.5 rounded-md transition-colors ${
-                chartRange === "12m" ? "bg-white dark:bg-slate-700 text-sky-700 dark:text-sky-300 shadow-xs" : "text-slate-500"
-              }`}
-            >
-              12 ด.
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={handleSyncToTally}
+            className="h-9 px-3 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold shrink-0 flex items-center gap-1.5 active:scale-95 transition-all"
+          >
+            {syncedToast ? <Check className="w-3.5 h-3.5" /> : <RefreshCw className="w-3.5 h-3.5" />}
+            <span>{syncedToast ? "ซิงค์แล้ว" : "ซิงค์ยอดเวร"}</span>
+          </button>
         </div>
-
-        {/* 2 Metrics */}
-        <div className="grid grid-cols-2 gap-2.5 mb-3">
-          <div className="bg-[#f8fbfe] dark:bg-slate-900/60 p-3 rounded-xl border border-sky-100 dark:border-slate-800">
-            <span className="text-[10px] text-slate-500 block">รายได้รวมสะสม ({yearHistory.length} รอบ)</span>
-            <div className="text-base font-extrabold text-slate-900 dark:text-slate-100 mt-1 tabular-nums">
-              ฿{formatBaht(annualGross)}
-            </div>
-          </div>
-
-          <div className="bg-[#f8fbfe] dark:bg-slate-900/60 p-3 rounded-xl border border-sky-100 dark:border-slate-800">
-            <span className="text-[10px] text-slate-500 block">ประมาณการภาษีสรรพากร</span>
-            <div className="text-base font-extrabold text-indigo-600 dark:text-indigo-400 mt-1 tabular-nums">
-              {tax.estimatedTax > 0 ? `฿${formatBaht(tax.estimatedTax)}` : "ไม่ถึงเกณฑ์ภาษี"}
-            </div>
-          </div>
-        </div>
-
-        {/* Excel Export */}
-        <div className="pt-2 border-t border-sky-100 dark:border-slate-800 flex items-center justify-between">
-          <span className="text-[11px] text-slate-500">ดาวน์โหลดตารางเวร & สรุปเงิน:</span>
-          <div className="flex gap-1.5">
-            <button
-              onClick={() => handleExportExcel(false)}
-              disabled={isExporting}
-              className="h-8 px-2.5 bg-sky-50 hover:bg-sky-100 text-sky-800 dark:bg-slate-800 dark:text-sky-300 text-xs font-semibold rounded-lg border border-sky-200/80 dark:border-slate-700 transition-all flex items-center gap-1 active:scale-95"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>รอบนี้</span>
-            </button>
-            <button
-              onClick={() => handleExportExcel(true)}
-              disabled={isExporting}
-              className="h-8 px-2.5 bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold rounded-lg transition-all flex items-center gap-1 active:scale-95 shadow-2xs"
-            >
-              <FileSpreadsheet className="w-3.5 h-3.5" />
-              <span>ทั้งปี (.xlsx)</span>
-            </button>
-          </div>
-        </div>
-      </div>
+      )}
     </div>
   );
 };

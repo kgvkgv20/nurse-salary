@@ -1,8 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import ExcelJS from "exceljs";
-import { isSupabaseConfigured, supabase } from "@/lib/supabaseClient";
-import { LOG_TYPE_CONFIG } from "@/lib/constants";
-import { formatThaiDate } from "@/lib/calculations";
+import { getVerifiedSession } from "@/lib/server/session";
+import { getSupabaseAdmin, mapDbSettingsToApp } from "@/lib/server/supabaseAdmin";
+import { DEFAULT_SHIFT_COUNTS, LOG_TYPE_CONFIG } from "@/lib/constants";
+import { buildMonthlyAnalyticsRecord, formatThaiDate } from "@/lib/calculations";
+import { ExtraLog, PayPeriod } from "@/types";
 
 interface ExportPeriodData {
   period_key: string;
@@ -37,9 +39,6 @@ async function createExcelWorkbook(
   workbook.creator = "NursePay Check";
   workbook.created = new Date();
 
-  // -------------------------------------------------------------
-  // SHEET 1: สรุปรายเดือน
-  // -------------------------------------------------------------
   const sheet1 = workbook.addWorksheet("สรุปรายเดือน", {
     views: [{ showGridLines: true }],
   });
@@ -65,14 +64,14 @@ async function createExcelWorkbook(
     cell.fill = {
       type: "pattern",
       pattern: "solid",
-      fgColor: { argb: "FF38BDF8" }, // Sky 400
+      fgColor: { argb: "FF0284C7" },
     };
     cell.font = { bold: true, color: { argb: "FFFFFFFF" }, size: 11, name: "Tahoma" };
     cell.alignment = { vertical: "middle", horizontal: "center" };
   });
 
   for (const p of periods) {
-    const normalCount = (p.counts?.a || 0) + (p.counts?.n || 0);
+    const normalCount = (p.counts?.m || 0) + (p.counts?.a || 0) + (p.counts?.n || 0);
     const otCount = (p.counts?.ot_m || 0) + (p.counts?.ot_a || 0) + (p.counts?.ot_n || 0);
     const holidayCount = p.counts?.holiday || 0;
 
@@ -111,9 +110,6 @@ async function createExcelWorkbook(
     }
   }
 
-  // -------------------------------------------------------------
-  // SHEET 2: รายการงานเสริมและ OT
-  // -------------------------------------------------------------
   const sheet2 = workbook.addWorksheet("รายการงานเสริมและ OT", {
     views: [{ showGridLines: true }],
   });
@@ -134,7 +130,7 @@ async function createExcelWorkbook(
     cell.fill = {
       type: "pattern",
       pattern: "solid",
-      fgColor: { argb: "FF818CF8" }, // Indigo 400
+      fgColor: { argb: "FF4F46E5" },
     };
     cell.font = { bold: true, color: { argb: "FFFFFFFF" }, size: 11, name: "Tahoma" };
     cell.alignment = { vertical: "middle", horizontal: "center" };
@@ -144,7 +140,7 @@ async function createExcelWorkbook(
     const row = sheet2.addRow({
       work_date: log.work_date,
       period_label: log.period_label || "-",
-      type_label: log.type_label || log.log_type,
+      type_label: log.type_label || LOG_TYPE_CONFIG[log.log_type || ""]?.label || log.log_type,
       title_note: log.title_note,
       amount: Number(log.amount) || 0,
       channel_label: log.payout_channel === "HOSPITAL" ? "เข้าสลิปโรงพยาบาล" : "รับโอนตรง / เงินสด",
@@ -173,9 +169,6 @@ async function createExcelWorkbook(
   return Buffer.from(arrayBuffer);
 }
 
-// -------------------------------------------------------------
-// POST HANDLER (JSON payload from browser)
-// -------------------------------------------------------------
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
@@ -197,84 +190,94 @@ export async function POST(req: NextRequest) {
   }
 }
 
-// -------------------------------------------------------------
-// GET HANDLER (External Safari / Chrome download for LINE LIFF)
-// -------------------------------------------------------------
 export async function GET(req: NextRequest) {
   try {
+    const session = await getVerifiedSession();
+    const supabase = getSupabaseAdmin();
+
+    if (!session || !supabase) {
+      return NextResponse.json(
+        { error: "Unauthorized or cloud database not configured" },
+        { status: 401 }
+      );
+    }
+
     const { searchParams } = new URL(req.url);
-    const userId = searchParams.get("userId") || "U_MOCK_NURSE_001";
-    const userName = searchParams.get("userName") || "พยาบาล";
     const periodKey = searchParams.get("periodKey") || "all";
-    const exportAll = searchParams.get("exportAll") === "true";
+    const yearFilter = searchParams.get("year") || "all";
+    const exportAll = searchParams.get("exportAll") === "true" || periodKey === "all";
 
-    let periods: ExportPeriodData[] = [];
-    let logs: ExportLogData[] = [];
+    const userId = session.lineUserId;
+    const { data: settingsRow } = await supabase
+      .from("user_settings")
+      .select("*")
+      .eq("line_user_id", userId)
+      .maybeSingle();
 
-    // Query Supabase if configured
-    if (isSupabaseConfigured && supabase) {
-      let periodQuery = supabase.from("pay_periods").select("*").eq("line_user_id", userId);
-      if (!exportAll && periodKey !== "all") {
-        periodQuery = periodQuery.eq("period_key", periodKey);
-      }
-      const { data: dbPeriods } = await periodQuery.order("period_key", { ascending: true });
+    const settings = settingsRow
+      ? mapDbSettingsToApp(settingsRow as Record<string, unknown>, userId)
+      : mapDbSettingsToApp({ display_name: session.displayName }, userId);
 
-      const { data: dbLogs } = await supabase
+    let periodQuery = supabase.from("pay_periods").select("*").eq("line_user_id", userId);
+    if (!exportAll) {
+      periodQuery = periodQuery.eq("period_key", periodKey);
+    } else if (yearFilter !== "all") {
+      periodQuery = periodQuery.like("period_key", `${yearFilter}-%`);
+    }
+
+    const [{ data: dbPeriods }, { data: dbLogs }] = await Promise.all([
+      periodQuery.order("period_key", { ascending: true }),
+      supabase
         .from("extra_logs")
         .select("*")
         .eq("line_user_id", userId)
-        .order("work_date", { ascending: false });
+        .order("work_date", { ascending: false }),
+    ]);
 
-      if (dbPeriods) {
-        periods = dbPeriods.map((p: any) => ({
-          period_key: p.period_key,
-          periodLabel: `รอบ ${p.period_key}`,
-          shiftRange: `${p.start_date} - ${p.end_date}`,
-          counts: p.shift_counts,
-          expectedHospitalSlip: 15000,
-          actualSlipAmount: p.actual_slip_amount,
-          deltaSlip: 0,
-          slipStatusLabel: p.reconcile_status,
-          directIncome: 0,
-          grandTotal: p.actual_slip_amount || 15000,
-          reconcile_note: p.reconcile_note,
-        }));
-      }
+    const periodsList = (dbPeriods || []) as PayPeriod[];
+    const logsList = (dbLogs || []) as ExtraLog[];
+    const periodKeyById = new Map<string, string>();
+    periodsList.forEach((p) => periodKeyById.set(p.id, p.period_key));
 
-      if (dbLogs) {
-        logs = dbLogs.map((l: any) => ({
-          work_date: l.work_date,
-          period_label: l.period_id,
-          type_label: LOG_TYPE_CONFIG[l.log_type]?.label || l.log_type,
-          title_note: l.title_note,
-          amount: Number(l.amount) || 0,
-          payout_channel: l.payout_channel,
-          is_paid: l.is_paid,
-        }));
-      }
-    }
+    const periods: ExportPeriodData[] = periodsList.map((p) => {
+      const pLogs = logsList.filter((l) => l.period_id === p.id);
+      const rec = buildMonthlyAnalyticsRecord(p, settings, pLogs);
+      return {
+        period_key: p.period_key,
+        periodLabel: `รอบ ${rec.labelTh}`,
+        shiftRange: `${formatThaiDate(p.start_date, false)} - ${formatThaiDate(p.end_date, true)}`,
+        counts: { ...DEFAULT_SHIFT_COUNTS, ...p.shift_counts },
+        expectedHospitalSlip: rec.hospitalSlip,
+        actualSlipAmount: rec.actualSlipAmount,
+        deltaSlip: rec.deltaSlip,
+        slipStatusLabel:
+          rec.slipStatus === "MATCHED"
+            ? "ยอดตรงครบถ้วน"
+            : rec.slipStatus === "DISCREPANCY"
+            ? `ขาด ${Math.abs(rec.deltaSlip).toFixed(0)} บ.`
+            : rec.slipStatus === "OVERPAID"
+            ? `เกิน +${rec.deltaSlip.toFixed(0)} บ.`
+            : "รอตรวจสลิป",
+        directIncome: rec.directIncome,
+        grandTotal: rec.totalIncome,
+        reconcile_note: p.reconcile_note || "",
+      };
+    });
 
-    // Fallback if empty demo data
-    if (periods.length === 0) {
-      periods = [
-        {
-          period_key: "2026-11",
-          periodLabel: "รอบ 2026-11",
-          shiftRange: "21 ต.ค. - 20 พ.ย. 69",
-          counts: { a: 10, n: 8, ot_m: 2, ot_a: 4, ot_n: 3, holiday: 2 },
-          expectedHospitalSlip: 18240,
-          actualSlipAmount: 17200,
-          deltaSlip: -1040,
-          slipStatusLabel: "ขาด 1,040 บ.",
-          directIncome: 1500,
-          grandTotal: 19740,
-          reconcile_note: "ขาด OT บ่าย 12 พ.ย.",
-        },
-      ];
-    }
+    const filteredLogs = logsList.filter((l) => periodKeyById.has(l.period_id));
+    const logs: ExportLogData[] = filteredLogs.map((l) => ({
+      work_date: l.work_date,
+      period_label: periodKeyById.get(l.period_id) || "-",
+      type_label: LOG_TYPE_CONFIG[l.log_type]?.label || l.log_type,
+      title_note: l.title_note,
+      amount: Number(l.amount) || 0,
+      payout_channel: l.payout_channel,
+      is_paid: l.is_paid,
+    }));
 
     const buffer = await createExcelWorkbook(periods, logs);
-    const filename = `สรุปค่าเวร_${userName}_${exportAll ? "ทั้งปี" : periodKey}.xlsx`;
+    const labelSuffix = exportAll ? (yearFilter !== "all" ? yearFilter : "ทั้งหมด") : periodKey;
+    const filename = `สรุปค่าเวร_${settings.display_name}_${labelSuffix}.xlsx`;
 
     return new NextResponse(new Uint8Array(buffer), {
       status: 200,

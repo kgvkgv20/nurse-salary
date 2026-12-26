@@ -1,4 +1,11 @@
-import { ShiftCounts, ShiftRates, UserSettings } from "@/types";
+import {
+  FixedExpenseCategory,
+  GoalCategory,
+  SavingPlanConfig,
+  ShiftCounts,
+  ShiftRates,
+  UserSettings,
+} from "@/types";
 
 export const DEFAULT_RATES: ShiftRates = {
   m: 0,        // เวรเช้า (มักรวมในเงินเดือนฐาน)
@@ -96,6 +103,35 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   selected_font: "noto",
 };
 
+export const DEFAULT_SAVING_PLAN_CONFIG: SavingPlanConfig = {
+  line_user_id: "U_MOCK_NURSE_001",
+  strategy: "ot_boost",
+  income_percent: 10,
+  ot_percent: 50,
+  fixed_monthly_saving: 6000,
+  include_base_salary: true,
+  fixed_expenses: [],
+};
+
+export const EXPENSE_CATEGORIES: { key: FixedExpenseCategory; label: string; emoji: string }[] = [
+  { key: "housing", label: "ค่าหอพัก / บ้าน", emoji: "🏠" },
+  { key: "vehicle", label: "ผ่อนรถ / เดินทาง", emoji: "🚗" },
+  { key: "family", label: "ให้ครอบครัว", emoji: "👨‍👩‍👧" },
+  { key: "utility", label: "น้ำ / ไฟ / เน็ต / มือถือ", emoji: "📱" },
+  { key: "debt", label: "ประกัน / หนี้ กยศ.", emoji: "🧾" },
+  { key: "other", label: "รายจ่ายประจำอื่น", emoji: "📦" },
+];
+
+export const GOAL_CATEGORIES: { key: GoalCategory; label: string; emoji: string }[] = [
+  { key: "emergency", label: "เงินสำรองฉุกเฉิน", emoji: "🛡️" },
+  { key: "travel", label: "ท่องเที่ยว / พักผ่อน", emoji: "✈️" },
+  { key: "debt", label: "ปลดหนี้ / กยศ.", emoji: "🎓" },
+  { key: "family", label: "ครอบครัว / ของขวัญ", emoji: "🎁" },
+  { key: "savings", label: "เงินออม / ลงทุน", emoji: "💰" },
+  { key: "gadget", label: "ของรางวัล / อุปกรณ์", emoji: "📱" },
+  { key: "other", label: "เป้าหมายอื่นๆ", emoji: "🎯" },
+];
+
 export const AVAILABLE_FONTS = [
   {
     key: "noto" as const,
@@ -126,3 +162,24 @@ export const AVAILABLE_FONTS = [
     preview: "คำนวณค่าเวรพยาบาล ฿123,456",
   },
 ];
+
+/**
+ * Generates a valid RFC 4122 UUID v4 (safe for Postgres UUID columns).
+ */
+export function generateUUID(): string {
+  if (typeof globalThis !== "undefined" && globalThis.crypto && typeof globalThis.crypto.randomUUID === "function") {
+    return globalThis.crypto.randomUUID();
+  }
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === "x" ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
+
+/**
+ * Checks whether a string is already a valid UUID.
+ */
+export function isValidUUID(val: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(val);
+}

@@ -4,6 +4,18 @@ export type LogType = 'OT_HOURLY' | 'COVER_PEER' | 'EXTERNAL_CLINIC' | 'SELL_SHI
 
 export type ReconcileStatus = 'PENDING' | 'MATCHED' | 'DISCREPANCY' | 'OVERPAID' | 'RESOLVED';
 
+export type AuthMode = 'cloud' | 'local';
+
+export interface AuthSessionUser {
+  lineUserId: string;
+  displayName: string;
+  pictureUrl?: string;
+  authMode: AuthMode;
+  isNewUser?: boolean;
+  cloudConfigured: boolean;
+  lineConfigured: boolean;
+}
+
 export interface ShiftRates {
   m: number;       // เวรเช้า (Morning)
   a: number;       // เวรบ่าย (Afternoon)
@@ -35,6 +47,7 @@ export type ShiftTimesMap = { [key in keyof ShiftCounts]?: ShiftTimeConfig };
 export interface UserSettings {
   line_user_id: string;
   display_name: string;
+  picture_url?: string;
   cutoff_start_day: number;      // 1 - 31 (default 21)
   payout_month_offset: number;   // 0 = same month, 1 = next month
   include_base_salary: boolean;
@@ -43,6 +56,7 @@ export interface UserSettings {
   default_rates: ShiftRates;
   shift_times?: ShiftTimesMap;   // ปรับแต่งเวลาและจำนวนชั่วโมงของแต่ละเวร
   selected_font?: "noto" | "kanit" | "anuphan" | "prompt";
+  created_at?: string;
   updated_at?: string;
 }
 
@@ -73,17 +87,23 @@ export interface PayPeriod {
   updated_at?: string;
 }
 
+export type GoalCategory = 'emergency' | 'travel' | 'debt' | 'family' | 'savings' | 'gadget' | 'other';
+
 export interface NurseGoal {
   id: string;
   line_user_id?: string;
   title: string;
   targetAmount: number;
   currentAmount: number;
-  category: 'travel' | 'debt' | 'family' | 'savings' | 'gadget' | 'other';
+  category: GoalCategory;
   emoji: string;
   targetDate?: string;
+  allocationPercent?: number;
+  priority?: number;
   isActive: boolean;
+  isArchived?: boolean;
   created_at?: string;
+  updated_at?: string;
 }
 
 export interface GoalProgressInfo {
@@ -95,6 +115,137 @@ export interface GoalProgressInfo {
   shiftsCompleted: number;
   shiftsRemaining: number;
   encouragingMessage: string;
+}
+
+export interface SavingGoalRoadmap extends GoalProgressInfo {
+  monthsRemaining: number | null;
+  requiredMonthlySaving: number;
+  requiredOtShiftsPerMonth: number;
+  estimatedCompletionLabel: string | null;
+  isOnTrack: boolean | null;
+}
+
+export type FixedExpenseCategory = 'housing' | 'vehicle' | 'family' | 'utility' | 'debt' | 'other';
+
+export interface FixedExpenseItem {
+  id: string;
+  label: string;
+  amount: number;
+  category: FixedExpenseCategory;
+}
+
+export type SavingStrategy = 'ot_boost' | 'percent_total' | 'fixed_amount';
+
+export interface SavingPlanConfig {
+  line_user_id: string;
+  strategy: SavingStrategy;
+  income_percent: number;        // เช่น 10 หรือ 20 (%)
+  ot_percent: number;            // เช่น 50 (% ของค่า OT สำหรับสูตร ot_boost)
+  fixed_monthly_saving: number;  // เช่น 5000 (บาท/เดือน สำหรับสูตร fixed_amount)
+  include_base_salary: boolean;  // แยกอิสระจากหน้าตรวจสลิป
+  fixed_expenses: FixedExpenseItem[];
+  updated_at?: string;
+}
+
+export interface SavingTransaction {
+  id: string;
+  line_user_id: string;
+  goal_id: string;
+  period_key: string;
+  tx_type: 'DEPOSIT' | 'WITHDRAW';
+  amount: number;
+  note: string;
+  tx_date: string; // 'YYYY-MM-DD'
+  created_at?: string;
+}
+
+export interface SavingCashFlowSummary {
+  totalIncomeForPlan: number;
+  normalIncomeForPlan: number;
+  otIncomeForPlan: number;
+  directIncomeForPlan: number;
+  baseSalaryForPlan: number;
+  fixedExpensesTotal: number;
+  freeCashFlow: number;
+  suggestedSavingAmount: number;
+  savedThisPeriod: number;
+  withdrawnThisPeriod: number;
+  netSavedThisPeriod: number;
+  remainingToPlan: number;
+  isPlanCompleted: boolean;
+}
+
+export type ShiftTypeTag = 'OFF' | 'M' | 'A' | 'N' | 'DOUBLE' | 'QUICK' | 'SPLIT';
+
+export interface DayScheduleItem {
+  dateStr: string;
+  dayNum: number;
+  monthNum: number;
+  yearNum: number;
+  dayOfWeekThai: string;
+  isWeekend: boolean;
+  shiftType: ShiftTypeTag;
+  label: string;
+  note?: string;
+}
+
+export interface MonthlyAnalyticsRecord {
+  periodKey: string;
+  year: string;
+  month: number;
+  labelShort: string;     // e.g. 'พ.ย.'
+  labelTh: string;        // e.g. 'พ.ย. 69'
+  normalShiftPay: number; // เวรปกติ (ช/บ/ด)
+  otPay: number;          // OT เต็มกะ + วันหยุด + OT ราย ชม. (ในสลิป)
+  deductPay: number;      // หักขายเวร (ในสลิป)
+  directIncome: number;   // กระเป๋า 2 (นอกสลิป)
+  baseSalary: number;     // ฐานเงินเดือน (ถ้ารวม)
+  hospitalSlip: number;
+  totalIncome: number;
+  actualSlipAmount: number | null;
+  deltaSlip: number;
+  slipStatus: ReconcileStatus;
+  shiftCounts: ShiftCounts;
+  totalHours: number;
+  effectiveHourlyRate: number;
+  isMatched: boolean;
+}
+
+export interface YearlyAnalyticsPoint {
+  key: string;          // 'YYYY-MM' or 'YYYY'
+  label: string;        // 'พ.ย.' or '2569'
+  subLabel: string;     // 'พ.ย. 69' or '12 รอบ'
+  normalShiftPay: number;
+  otPay: number;
+  directIncome: number;
+  baseSalary: number;
+  totalIncome: number;
+  totalHours: number;
+  effectiveHourlyRate: number;
+  periodCount: number;
+}
+
+export interface MultiYearAnalyticsSummary {
+  availableYears: string[];
+  selectedYear: string; // 'YYYY' or 'all'
+  points: YearlyAnalyticsPoint[];
+  monthlyRecords: MonthlyAnalyticsRecord[];
+  totalIncome: number;
+  totalHospitalSlip: number;
+  totalNormalShiftPay: number;
+  totalOtPay: number;
+  totalDirectIncome: number;
+  totalBaseSalary: number;
+  avgMonthlyIncome: number;
+  peakPoint: YearlyAnalyticsPoint | null;
+  yoyChangePercent: number | null;
+  totalHours: number;
+  effectiveHourlyRate: number;
+  shiftTotals: ShiftCounts;
+  totalOtShifts: number;
+  matchedCount: number;
+  reconciledCount: number;
+  monthsCount: number;
 }
 
 export interface FatigueSafetyStats {
@@ -129,7 +280,7 @@ export interface PeriodSummary {
   period: PayPeriod;
   settings: UserSettings;
   extraLogs: ExtraLog[];
-  
+
   // Shift breakdown
   shiftTotals: { [key in keyof ShiftCounts]: { count: number; rate: number; total: number } };
   shiftSum: number;
@@ -137,7 +288,7 @@ export interface PeriodSummary {
   // Extra breakdowns
   extraHospitalSum: number;      // Extra into hospital slip
   deductHospitalSum: number;     // Deductions from slip (e.g. sell shift)
-  
+
   // Hospital slip wallet
   baseSalaryAmount: number;
   expectedHospitalSlip: number;  // E_hosp
@@ -161,4 +312,31 @@ export interface PeriodInfo {
   endDate: string;               // 'YYYY-MM-DD'
   shiftRangeLabelTh: string;     // e.g. '21 ต.ค. - 20 พ.ย. 2569'
   fullLabelTh: string;           // e.g. 'รอบเงินออก พ.ย. 69 (เวร 21 ต.ค. - 20 พ.ย.)'
+}
+
+export interface CloudBootstrapPayload {
+  settings: UserSettings;
+  periods: PayPeriod[];
+  extraLogs: ExtraLog[];
+  presets: ExtraPreset[];
+  savingPlan: SavingPlanConfig;
+  goals: NurseGoal[];
+  savingTransactions: SavingTransaction[];
+  schedules: Record<string, DayScheduleItem[]>;
+}
+
+export interface LocalMigrationSnapshot {
+  isDirty: boolean;
+  periodsCount: number;
+  extraLogsCount: number;
+  goalsCount: number;
+  savingTransactionsCount: number;
+  settings: UserSettings;
+  presets: ExtraPreset[];
+  periods: PayPeriod[];
+  extraLogs: ExtraLog[];
+  savingPlan: SavingPlanConfig;
+  goals: NurseGoal[];
+  savingTransactions: SavingTransaction[];
+  schedules: Record<string, DayScheduleItem[]>;
 }
