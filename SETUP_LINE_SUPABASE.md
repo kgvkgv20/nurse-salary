@@ -45,6 +45,9 @@
 | `SUPABASE_URL` | `https://xxxx.supabase.co` | Project URL จาก Supabase |
 | `SUPABASE_SERVICE_ROLE_KEY` | `eyJhbGci...` | **Secret** ใช้ฝั่ง Server เท่านั้น |
 | `SESSION_SECRET` | ข้อความสุ่มยาว 32+ ตัวอักษร | ใช้เซ็น `HttpOnly` Cookie |
+| `GEMINI_API_KEY` | `AIzaSy...` | *(แนะนำ)* คีย์ฟรีจาก [Google AI Studio](https://aistudio.google.com/apikey) สำหรับให้ AI สแกนรูปตารางเวร MYDUTY |
+
+> **วิธีขอ `GEMINI_API_KEY` ฟรี (1 นาที):** เข้า [https://aistudio.google.com/apikey](https://aistudio.google.com/apikey) ➔ กด **Create API key** ➔ นำคีย์มาวางใน Vercel เป็น `GEMINI_API_KEY` (Free Tier ของ `gemini-2.5-flash` ใช้สแกนตารางเวรส่วนตัวได้ฟรีสบายๆ ครับ)
 
 สร้าง `SESSION_SECRET` แบบสุ่มง่ายๆ ด้วย PowerShell หรือ Node.js:
 ```powershell

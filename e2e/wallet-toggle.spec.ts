@@ -4,9 +4,10 @@ test.describe("Wallet 2 Toggle & Persistence", () => {
   test("toggle wallet 2 off, auto-saves, hides from dashboard, and persists across reloads", async ({
     page,
   }) => {
-    // 1. Visit App
+    // 1. Visit App and switch to Summary & Slip sub-tab
     await page.goto("/");
     await page.waitForLoadState("networkidle");
+    await page.locator('[data-testid="month-subtab-summary"]').click();
 
     // 2. Verify Wallet 2 is initially visible
     const wallet2Title = page.locator("text=เวรแทนเพื่อนและคลินิกนอก");
@@ -43,6 +44,7 @@ test.describe("Wallet 2 Toggle & Persistence", () => {
     // 9. Reload page to verify persistence in localStorage
     await page.reload();
     await page.waitForLoadState("networkidle");
+    await page.locator('[data-testid="month-subtab-summary"]').click();
 
     // 10. After reload, Wallet 2 MUST remain hidden
     await expect(wallet2Title).not.toBeVisible();
@@ -71,6 +73,7 @@ test.describe("Wallet 2 Toggle & Persistence", () => {
   }) => {
     await page.goto("/");
     await page.waitForLoadState("networkidle");
+    await page.locator('[data-testid="month-subtab-summary"]').click();
 
     // Check that Mini Stat Grid renders the 3 columns on Card 1
     await expect(page.locator("text=บ่าย (")).toBeVisible();

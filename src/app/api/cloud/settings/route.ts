@@ -27,6 +27,7 @@ export async function PUT(req: NextRequest) {
       default_rates: body.default_rates,
       shift_times: body.shift_times || null,
       selected_font: body.selected_font || "noto",
+      scan_label_mappings: Array.isArray(body.scan_label_mappings) ? body.scan_label_mappings : null,
       updated_at: new Date().toISOString(),
     })
     .select("*")
