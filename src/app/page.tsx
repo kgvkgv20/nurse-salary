@@ -52,9 +52,11 @@ import {
   SavingPlanConfig,
   SavingTransaction,
   ShiftCounts,
+  ShiftLabelMappingRule,
   ShiftRates,
   UserSettings,
 } from "@/types";
+import { Camera, Wallet } from "lucide-react";
 import { PeriodHeader } from "@/components/PeriodHeader";
 import { BottomNav, NavTab } from "@/components/BottomNav";
 import { DashboardScreen } from "@/components/DashboardScreen";
@@ -62,6 +64,7 @@ import { AnalyticsScreen } from "@/components/AnalyticsScreen";
 import { SavingPlanScreen } from "@/components/SavingPlanScreen";
 import { ScheduleWellnessHub } from "@/components/ScheduleWellnessHub";
 import { ShiftTallyScreen } from "@/components/ShiftTallyScreen";
+import { ScanConfirmPayload } from "@/components/ScanReviewSheet";
 import { QuickAddSheet } from "@/components/QuickAddSheet";
 import { SettingsScreen } from "@/components/SettingsScreen";
 import { CloudMigrationModal } from "@/components/CloudMigrationModal";
@@ -75,6 +78,7 @@ export default function Home() {
 
   // App UI State
   const [currentTab, setCurrentTab] = useState<NavTab>("dashboard");
+  const [monthSubTab, setMonthSubTab] = useState<"tally" | "summary">("tally");
   const [isQuickAddOpen, setIsQuickAddOpen] = useState<boolean>(false);
   const [periodKey, setPeriodKey] = useState<string>("");
   const [loading, setLoading] = useState<boolean>(true);
@@ -234,12 +238,71 @@ export default function Home() {
   const handleJumpToPeriod = (targetKey: string) => {
     setPeriodKey(targetKey);
     setCurrentTab("dashboard");
+    setMonthSubTab("summary");
   };
 
   // Actions (all respect authMode)
   const handleSaveShiftCounts = async (counts: ShiftCounts, ratesSnapshot: ShiftRates) => {
     if (!currentPeriod) return;
     await saveShiftCounts(currentPeriod.id, counts, ratesSnapshot, authMode);
+    await loadData();
+  };
+
+  const handleSaveLabelRules = async (rules: ShiftLabelMappingRule[]) => {
+    const nextSettings: UserSettings = { ...settings, scan_label_mappings: rules };
+    await saveUserSettings(nextSettings, authMode);
+    setSettings(nextSettings);
+  };
+
+  const handleApplyScannedSchedule = async (payload: ScanConfirmPayload) => {
+    if (!currentPeriod) return;
+
+    // 1. Merge or replace shift counts
+    const baseCounts = currentPeriod.shift_counts;
+    const nextCounts: ShiftCounts =
+      payload.applyMode === "add"
+        ? {
+            m: (baseCounts.m || 0) + (payload.counts.m || 0),
+            a: (baseCounts.a || 0) + (payload.counts.a || 0),
+            n: (baseCounts.n || 0) + (payload.counts.n || 0),
+            ot_m: (baseCounts.ot_m || 0) + (payload.counts.ot_m || 0),
+            ot_a: (baseCounts.ot_a || 0) + (payload.counts.ot_a || 0),
+            ot_n: (baseCounts.ot_n || 0) + (payload.counts.ot_n || 0),
+            holiday: (baseCounts.holiday || 0) + (payload.counts.holiday || 0),
+          }
+        : payload.counts;
+
+    await saveShiftCounts(currentPeriod.id, nextCounts, currentPeriod.rates_snapshot, authMode);
+
+    // 2. Persist custom label rules if edited & remembered
+    if (payload.updatedRules) {
+      const nextSettings: UserSettings = {
+        ...settings,
+        scan_label_mappings: payload.updatedRules,
+      };
+      await saveUserSettings(nextSettings, authMode);
+      setSettings(nextSettings);
+    }
+
+    // 3. Auto-sync Off-Day Calendar
+    if (payload.calendarDays && payload.calendarDays.length > 0) {
+      setSchedulesMap((prev) => ({ ...prev, [periodKey]: payload.calendarDays! }));
+      await saveDailySchedule(periodKey, payload.calendarDays, authMode);
+    }
+
+    // 4. Auto-update Fatigue Safety Radar
+    if (
+      payload.quickTurnaroundCount !== undefined ||
+      payload.doubleShiftCount !== undefined
+    ) {
+      await saveFatigueCounts(
+        currentPeriod.id,
+        payload.quickTurnaroundCount ?? currentPeriod.quick_turnaround_count ?? 0,
+        payload.doubleShiftCount ?? currentPeriod.double_shift_count ?? 0,
+        authMode
+      );
+    }
+
     await loadData();
   };
 
@@ -396,23 +459,69 @@ export default function Home() {
           ) : (
             <>
               {currentTab === "dashboard" && currentPeriod && (
-                <DashboardScreen
-                  key={currentPeriod.id}
-                  userId={userId}
-                  periodKey={periodKey}
-                  summary={summary}
-                  onOpenTally={() => setCurrentTab("tally")}
-                  onOpenQuickAdd={() => setIsQuickAddOpen(true)}
-                  onNavigateToWellness={() => setCurrentTab("wellness")}
-                  onNavigateToSavings={() => setCurrentTab("savings")}
-                  savedThisPeriod={savingCashFlow?.netSavedThisPeriod || 0}
-                  suggestedSavingThisPeriod={savingCashFlow?.suggestedSavingAmount || 0}
-                  onSaveReconcile={handleSaveReconcile}
-                  onToggleLogPaid={handleToggleLogPaid}
-                  onDeleteLog={handleDeleteLog}
-                  onSelectPeriodKey={(key) => setPeriodKey(key)}
-                  userName={settings.display_name}
-                />
+                <>
+                  {/* Top Sub-Tab Switcher on เดือนนี้: สแกน & นับเวร (Default) | สรุปยอด & ตรวจสลิป */}
+                  <div className="px-4 pt-2.5 pb-0.5">
+                    <div className="grid grid-cols-2 gap-1.5 bg-[#e6f1fb] dark:bg-[#111c2e] p-1 rounded-xl border border-sky-100 dark:border-sky-900/70">
+                      <button
+                        type="button"
+                        data-testid="month-subtab-tally"
+                        onClick={() => setMonthSubTab("tally")}
+                        className={`h-9 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-all active:scale-95 ${
+                          monthSubTab === "tally"
+                            ? "bg-white dark:bg-[#1b2b45] text-sky-700 dark:text-sky-300 shadow-2xs"
+                            : "text-slate-500 dark:text-slate-400"
+                        }`}
+                      >
+                        <Camera className="w-3.5 h-3.5" />
+                        <span>สแกน & นับเวร</span>
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="month-subtab-summary"
+                        onClick={() => setMonthSubTab("summary")}
+                        className={`h-9 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-all active:scale-95 ${
+                          monthSubTab === "summary"
+                            ? "bg-white dark:bg-[#1b2b45] text-sky-700 dark:text-sky-300 shadow-2xs"
+                            : "text-slate-500 dark:text-slate-400"
+                        }`}
+                      >
+                        <Wallet className="w-3.5 h-3.5" />
+                        <span>สรุปยอด & ตรวจสลิป</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {monthSubTab === "tally" ? (
+                    <ShiftTallyScreen
+                      key={`tally-${currentPeriod.id}`}
+                      period={currentPeriod}
+                      settings={settings}
+                      onSaveShiftCounts={handleSaveShiftCounts}
+                      onApplyScannedSchedule={handleApplyScannedSchedule}
+                      onSaveLabelRules={handleSaveLabelRules}
+                      onSwitchToSummary={() => setMonthSubTab("summary")}
+                    />
+                  ) : (
+                    <DashboardScreen
+                      key={`dash-${currentPeriod.id}`}
+                      userId={userId}
+                      periodKey={periodKey}
+                      summary={summary}
+                      onOpenTally={() => setMonthSubTab("tally")}
+                      onOpenQuickAdd={() => setIsQuickAddOpen(true)}
+                      onNavigateToWellness={() => setCurrentTab("wellness")}
+                      onNavigateToSavings={() => setCurrentTab("savings")}
+                      savedThisPeriod={savingCashFlow?.netSavedThisPeriod || 0}
+                      suggestedSavingThisPeriod={savingCashFlow?.suggestedSavingAmount || 0}
+                      onSaveReconcile={handleSaveReconcile}
+                      onToggleLogPaid={handleToggleLogPaid}
+                      onDeleteLog={handleDeleteLog}
+                      onSelectPeriodKey={(key) => setPeriodKey(key)}
+                      userName={settings.display_name}
+                    />
+                  )}
+                </>
               )}
 
               {currentTab === "analytics" && (
@@ -462,7 +571,12 @@ export default function Home() {
                   period={currentPeriod}
                   settings={settings}
                   onSaveShiftCounts={handleSaveShiftCounts}
-                  onBackToDashboard={() => setCurrentTab("dashboard")}
+                  onApplyScannedSchedule={handleApplyScannedSchedule}
+                  onSaveLabelRules={handleSaveLabelRules}
+                  onSwitchToSummary={() => {
+                    setCurrentTab("dashboard");
+                    setMonthSubTab("summary");
+                  }}
                 />
               )}
 
@@ -486,7 +600,10 @@ export default function Home() {
                   onToggleTheme={handleToggleTheme}
                   selectedFont={selectedFont}
                   onChangeFont={handleChangeFont}
-                  onBackToDashboard={() => setCurrentTab("dashboard")}
+                  onBackToDashboard={() => {
+                    setCurrentTab("dashboard");
+                    setMonthSubTab("summary");
+                  }}
                 />
               )}
             </>

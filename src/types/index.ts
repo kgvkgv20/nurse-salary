@@ -56,6 +56,7 @@ export interface UserSettings {
   default_rates: ShiftRates;
   shift_times?: ShiftTimesMap;   // ปรับแต่งเวลาและจำนวนชั่วโมงของแต่ละเวร
   selected_font?: "noto" | "kanit" | "anuphan" | "prompt";
+  scan_label_mappings?: ShiftLabelMappingRule[]; // กฎจับคู่ป้ายเวรจาก MYDUTY ส่วนตัว
   created_at?: string;
   updated_at?: string;
 }
@@ -339,4 +340,60 @@ export interface LocalMigrationSnapshot {
   goals: NurseGoal[];
   savingTransactions: SavingTransaction[];
   schedules: Record<string, DayScheduleItem[]>;
+}
+
+// ==============================================================================
+// MYDUTY AI SCHEDULE SCANNER & CUSTOM LABEL MAPPING
+// ==============================================================================
+export type MappedShiftTarget = keyof ShiftCounts;
+
+export interface ShiftLabelMappingRule {
+  id: string;
+  matchText: string;            // normalized key e.g. "d/n", "eve", "day (p lt)", "ภารกิจ"
+  displayLabel: string;         // friendly display e.g. "D/N ✨"
+  colorHint?: string;           // optional color discriminator e.g. "coral-red"
+  targets: MappedShiftTarget[]; // 0 = OFF/unpaid, 1 = single shift, 2+ = double/split shift
+  calendarTag: ShiftTypeTag;
+  isCustom?: boolean;
+}
+
+export interface ScannedDayEntry {
+  date: string;                 // 'YYYY-MM-DD'
+  rawLabel: string;             // text read from badge e.g. "Eve 🌞", "D/N ✨", "บ/Night 🌕"
+  colorHint: string;            // e.g. "green", "sky-blue", "coral-red", "yellow", "teal", "purple", "red"
+  isFaded: boolean;             // faded prev/next-month overflow cell in calendar grid
+  confidence: "high" | "medium" | "low";
+}
+
+export interface ScanScheduleResponse {
+  isDemo: boolean;
+  sourceApp: string;
+  detectedMonths: string[];     // e.g. ["2027-01"]
+  days: ScannedDayEntry[];
+  legendSummary: { rawLabel: string; count: number }[];
+  warnings: string[];
+}
+
+export interface ScannedBadgeGroup {
+  key: string;                  // unique group key (normalized label + optional color)
+  rawLabel: string;
+  colorHint: string;
+  count: number;
+  dates: string[];
+  matchedRule: ShiftLabelMappingRule | null;
+  targets: MappedShiftTarget[];
+  calendarTag: ShiftTypeTag;
+  isUnmapped: boolean;
+}
+
+export interface AggregatedScanResult {
+  filteredDays: ScannedDayEntry[];
+  badgeGroups: ScannedBadgeGroup[];
+  unmappedCount: number;
+  shiftCounts: ShiftCounts;
+  estimatedTotal: number;
+  calendarDays: DayScheduleItem[];
+  offDaysCount: number;
+  quickTurnaroundCount: number;
+  doubleShiftCount: number;
 }

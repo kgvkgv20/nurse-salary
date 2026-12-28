@@ -29,6 +29,9 @@ export async function POST(req: NextRequest) {
         default_rates: body.settings.default_rates,
         shift_times: body.settings.shift_times || null,
         selected_font: body.settings.selected_font || "noto",
+        scan_label_mappings: Array.isArray(body.settings.scan_label_mappings)
+          ? body.settings.scan_label_mappings
+          : null,
         updated_at: new Date().toISOString(),
       });
     }

@@ -62,6 +62,9 @@ export function mapDbSettingsToApp(row: Record<string, unknown>, fallbackUserId:
     default_rates: (row.default_rates as UserSettings["default_rates"]) || DEFAULT_USER_SETTINGS.default_rates,
     shift_times: (row.shift_times as UserSettings["shift_times"]) || DEFAULT_SHIFT_TIMES,
     selected_font: (row.selected_font as UserSettings["selected_font"]) || "noto",
+    scan_label_mappings: Array.isArray(row.scan_label_mappings)
+      ? (row.scan_label_mappings as UserSettings["scan_label_mappings"])
+      : undefined,
     created_at: row.created_at ? String(row.created_at) : undefined,
     updated_at: row.updated_at ? String(row.updated_at) : undefined,
   };
