@@ -11,6 +11,9 @@ import {
   HeartPulse,
   BookmarkCheck,
   Info,
+  ChevronDown,
+  ChevronUp,
+  EyeOff,
 } from "lucide-react";
 import {
   DayScheduleItem,
@@ -34,7 +37,6 @@ const TARGET_CHIPS: { key: MappedShiftTarget; label: string; activeClass: string
   { key: "ot_m", label: "OT เช้า", activeClass: "bg-emerald-600 text-white border-emerald-600" },
   { key: "ot_a", label: "OT บ่าย", activeClass: "bg-cyan-600 text-white border-cyan-600" },
   { key: "ot_n", label: "OT ดึก", activeClass: "bg-purple-600 text-white border-purple-600" },
-  { key: "holiday", label: "วันหยุด", activeClass: "bg-rose-500 text-white border-rose-500" },
 ];
 
 function getColorDotClass(colorHint: string): string {
@@ -83,12 +85,16 @@ export const ScanReviewSheet: React.FC<ScanReviewSheetProps> = ({
 }) => {
   const [mounted, setMounted] = useState(false);
   const [inlineOverrides, setInlineOverrides] = useState<Record<string, MappedShiftTarget[]>>({});
+  const [permanentIgnores, setPermanentIgnores] = useState<Record<string, boolean>>({});
+  const [isIgnoredExpanded, setIsIgnoredExpanded] = useState<boolean>(false);
   const [dateFilter, setDateFilter] = useState<"cutoff" | "all">("all");
   const [applyMode, setApplyMode] = useState<"replace" | "add">("replace");
   const [rememberRules, setRememberRules] = useState<boolean>(true);
   const [syncCalendar, setSyncCalendar] = useState<boolean>(true);
   const [syncFatigue, setSyncFatigue] = useState<boolean>(true);
   const [isApplying, setIsApplying] = useState<boolean>(false);
+
+  const isIcsSource = scanResult?.sourceType === "ics";
 
   useEffect(() => {
     setMounted(true);
@@ -98,11 +104,17 @@ export const ScanReviewSheet: React.FC<ScanReviewSheetProps> = ({
   useEffect(() => {
     if (!scanResult) return;
     setInlineOverrides({});
+    setPermanentIgnores({});
+    setIsIgnoredExpanded(false);
     const inCutoff = scanResult.days.filter(
       (d) => d.date >= period.start_date && d.date <= period.end_date
     );
-    const hasTwoImages = imagePreviews.length >= 2 || scanResult.detectedMonths.length >= 2;
-    setDateFilter(hasTwoImages || inCutoff.length >= 26 ? "cutoff" : "all");
+    if (scanResult.sourceType === "ics") {
+      setDateFilter(inCutoff.length > 0 ? "cutoff" : "all");
+    } else {
+      const hasTwoImages = imagePreviews.length >= 2 || scanResult.detectedMonths.length >= 2;
+      setDateFilter(hasTwoImages || inCutoff.length >= 26 ? "cutoff" : "all");
+    }
   }, [scanResult, period.start_date, period.end_date, imagePreviews.length]);
 
   const cutoffDayCount = useMemo(() => {
@@ -130,7 +142,8 @@ export const ScanReviewSheet: React.FC<ScanReviewSheetProps> = ({
       rates,
       dateFilter,
       period.start_date,
-      period.end_date
+      period.end_date,
+      scanResult.sourceType || "image"
     );
   }, [scanResult, savedRules, inlineOverrides, rates, dateFilter, period.start_date, period.end_date]);
 
@@ -142,17 +155,35 @@ export const ScanReviewSheet: React.FC<ScanReviewSheetProps> = ({
       ? currentTargets.filter((t) => t !== target)
       : [...currentTargets, target];
     setInlineOverrides((prev) => ({ ...prev, [groupKey]: next }));
+    if (next.length > 0) {
+      setPermanentIgnores((prev) => {
+        if (!prev[groupKey]) return prev;
+        const copy = { ...prev };
+        delete copy[groupKey];
+        return copy;
+      });
+    }
   };
 
   const setBadgeOff = (groupKey: string) => {
     setInlineOverrides((prev) => ({ ...prev, [groupKey]: [] }));
   };
 
+  const togglePermanentIgnore = (groupKey: string) => {
+    setPermanentIgnores((prev) => ({ ...prev, [groupKey]: !prev[groupKey] }));
+    setInlineOverrides((prev) => {
+      if (!Object.prototype.hasOwnProperty.call(prev, groupKey)) return prev;
+      const copy = { ...prev };
+      delete copy[groupKey];
+      return copy;
+    });
+  };
+
   const handleConfirmClick = async () => {
     try {
       setIsApplying(true);
       const updatedRules = rememberRules
-        ? mergeSavedLabelRules(savedRules, aggregated.badgeGroups, inlineOverrides)
+        ? mergeSavedLabelRules(savedRules, aggregated.badgeGroups, inlineOverrides, permanentIgnores)
         : undefined;
 
       await onConfirm({
@@ -170,6 +201,9 @@ export const ScanReviewSheet: React.FC<ScanReviewSheetProps> = ({
   };
 
   const totalShiftItems = Object.values(aggregated.shiftCounts).reduce((a, b) => a + b, 0);
+  const shiftGroups = aggregated.badgeGroups.filter((g) => !g.isIgnoredPersonal);
+  const ignoredGroups = aggregated.badgeGroups.filter((g) => g.isIgnoredPersonal);
+  const ignoredEventTotal = ignoredGroups.reduce((sum, g) => sum + g.count, 0);
 
   return createPortal(
     <div
@@ -191,20 +225,32 @@ export const ScanReviewSheet: React.FC<ScanReviewSheetProps> = ({
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
                 <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
-                  ตรวจทานผลสแกนตารางเวร
+                  {isIcsSource ? "ตรวจทานเวรจากปฏิทิน .ics" : "ตรวจทานผลสแกนตารางเวร"}
                 </h2>
                 <span
                   className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full border shrink-0 ${
                     scanResult.isDemo
                       ? "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950 dark:text-amber-300 dark:border-amber-800"
+                      : isIcsSource
+                      ? "bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950 dark:text-sky-300 dark:border-sky-800"
                       : "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950 dark:text-emerald-300 dark:border-emerald-800"
                   }`}
                 >
-                  {scanResult.isDemo ? "Demo MYDUTY" : "Gemini AI"}
+                  {isIcsSource
+                    ? scanResult.isDemo
+                      ? "Demo .ics"
+                      : "ปฏิทิน .ics"
+                    : scanResult.isDemo
+                    ? "Demo MYDUTY"
+                    : "Gemini AI"}
                 </span>
               </div>
               <p className="text-[11px] text-slate-500 truncate">
-                พบ {aggregated.filteredDays.length} วัน • แตะเปลี่ยนกฎจับคู่ป้ายได้ทันที
+                {isIcsSource
+                  ? `พบเวร ${shiftGroups.length} แบบ${
+                      ignoredGroups.length > 0 ? ` • ข้ามนัดส่วนตัว ${ignoredEventTotal} รายการ` : ""
+                    }`
+                  : `พบ ${aggregated.filteredDays.length} วัน • แตะเปลี่ยนกฎจับคู่ป้ายได้ทันที`}
               </p>
             </div>
           </div>
@@ -260,7 +306,7 @@ export const ScanReviewSheet: React.FC<ScanReviewSheetProps> = ({
                     : "text-slate-500 dark:text-slate-400"
                 }`}
               >
-                ทั้งเดือนในรูป ({allActiveDayCount} วัน)
+                {isIcsSource ? `ทั้งเดือนในปฏิทิน (${allActiveDayCount} วัน)` : `ทั้งเดือนในรูป (${allActiveDayCount} วัน)`}
               </button>
               <button
                 type="button"
@@ -318,15 +364,21 @@ export const ScanReviewSheet: React.FC<ScanReviewSheetProps> = ({
           {/* Detected Badges + Interactive Mapping */}
           <div className="space-y-2">
             <span className="text-xs font-bold text-slate-800 dark:text-slate-200 block">
-              ป้ายเวรที่สแกนพบ ({aggregated.badgeGroups.length} แบบ)
+              {isIcsSource
+                ? `รายการเวรที่จับคู่พบ (${shiftGroups.length} แบบ)`
+                : `ป้ายเวรที่สแกนพบ (${shiftGroups.length} แบบ)`}
             </span>
 
-            {aggregated.badgeGroups.length === 0 ? (
+            {shiftGroups.length === 0 ? (
               <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-900 text-center text-xs text-slate-500">
-                ไม่พบวันที่ตรงกับช่วงรอบวิกนี้ ลองสลับเป็น &ldquo;ทั้งเดือนในรูป&rdquo; ด้านบน
+                {ignoredGroups.length > 0
+                  ? "ยังไม่มีอีเวนต์ที่ตรงกฎเวร — กดขยายรายการด้านล่างเพื่อแตะเลือกประเภทเวรได้ทันที"
+                  : isIcsSource
+                  ? "ไม่พบอีเวนต์ในช่วงรอบวิกนี้ ลองสลับเป็น \"ทั้งเดือนในปฏิทิน\" ด้านบน"
+                  : "ไม่พบวันที่ตรงกับช่วงรอบวิกนี้ ลองสลับเป็น \"ทั้งเดือนในรูป\" ด้านบน"}
               </div>
             ) : (
-              aggregated.badgeGroups.map((group) => {
+              shiftGroups.map((group) => {
                 const badgePayPerDay = group.targets.reduce((s, t) => s + (rates[t] || 0), 0);
                 const badgeSubtotal = badgePayPerDay * group.count;
 
@@ -394,6 +446,98 @@ export const ScanReviewSheet: React.FC<ScanReviewSheetProps> = ({
             )}
           </div>
 
+          {/* Smart-Filtered Personal / Non-Shift Events (Collapsed Accordion for .ics) */}
+          {ignoredGroups.length > 0 && (
+            <div
+              data-testid="scan-ignored-personal-section"
+              className="rounded-xl border border-slate-200/90 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/50 overflow-hidden"
+            >
+              <button
+                type="button"
+                data-testid="toggle-ignored-personal-btn"
+                onClick={() => setIsIgnoredExpanded((v) => !v)}
+                className="w-full px-3 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-slate-100/70 dark:hover:bg-slate-800/50 transition-colors"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <EyeOff className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  <div className="min-w-0">
+                    <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300 block truncate">
+                      รายการอื่นที่ไม่ใช่เวร / ข้ามอัตโนมัติ ({ignoredGroups.length} แบบ)
+                    </span>
+                    <span className="text-[10px] text-slate-500 block truncate">
+                      ข้าม {ignoredEventTotal} รายการ (ไม่นับเข้ายอดเงิน) • แตะเพื่อดูหรือเปลี่ยนเป็นเวร
+                    </span>
+                  </div>
+                </div>
+                {isIgnoredExpanded ? (
+                  <ChevronUp className="w-4 h-4 text-slate-400 shrink-0" />
+                ) : (
+                  <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
+                )}
+              </button>
+
+              {isIgnoredExpanded && (
+                <div className="px-3 pb-3 pt-1 space-y-2 border-t border-slate-200/70 dark:border-slate-800">
+                  {ignoredGroups.map((group) => {
+                    const isSavedIgnore = Boolean(group.matchedRule?.isIgnored);
+                    const willRememberIgnore = Boolean(permanentIgnores[group.key]);
+
+                    return (
+                      <div
+                        key={group.key}
+                        data-testid={`scan-ignored-${group.key}`}
+                        className="p-2.5 rounded-xl bg-white dark:bg-[#121c2c] border border-slate-200/80 dark:border-slate-800 space-y-2"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="w-2.5 h-2.5 rounded-full bg-slate-300 dark:bg-slate-600 shrink-0" />
+                            <span className="text-xs font-semibold text-slate-700 dark:text-slate-200 truncate">
+                              {group.rawLabel}
+                            </span>
+                            <span className="text-[10px] text-slate-400 shrink-0">
+                              × {group.count}
+                            </span>
+                          </div>
+
+                          {isSavedIgnore ? (
+                            <span className="text-[9px] font-semibold px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-500 shrink-0">
+                              จำว่าข้ามถาวรแล้ว
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => togglePermanentIgnore(group.key)}
+                              className={`text-[10px] font-semibold px-2 py-0.5 rounded-md border transition-colors shrink-0 ${
+                                willRememberIgnore
+                                  ? "bg-slate-700 text-white border-slate-700 dark:bg-slate-200 dark:text-slate-900"
+                                  : "bg-slate-50 dark:bg-slate-800 text-slate-500 border-slate-200 dark:border-slate-700 hover:bg-slate-100"
+                              }`}
+                            >
+                              {willRememberIgnore ? "✓ จะจำว่าข้ามถาวร" : "จำว่าข้ามถาวร"}
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap gap-1">
+                          {TARGET_CHIPS.map((chip) => (
+                            <button
+                              key={chip.key}
+                              type="button"
+                              onClick={() => toggleTargetForBadge(group.key, [], chip.key)}
+                              className="h-6 px-2 rounded-md text-[10px] font-medium bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700 hover:bg-sky-50 hover:text-sky-700 hover:border-sky-200 transition-colors active:scale-95"
+                            >
+                              + {chip.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Summary & Auto-Sync Options */}
           <div className="p-3 rounded-xl bg-sky-50/70 dark:bg-sky-950/40 border border-sky-200/70 dark:border-sky-800/60 space-y-2">
             <div className="flex items-center justify-between text-xs">
@@ -417,7 +561,6 @@ export const ScanReviewSheet: React.FC<ScanReviewSheetProps> = ({
                   { k: "ot_m", l: "OT เช้า" },
                   { k: "ot_a", l: "OT บ่าย" },
                   { k: "ot_n", l: "OT ดึก" },
-                  { k: "holiday", l: "หยุด" },
                 ] as { k: keyof ShiftCounts; l: string }[]
               )
                 .filter((item) => aggregated.shiftCounts[item.k] > 0)

@@ -272,6 +272,11 @@ export function getBadgeGroupKey(rawLabel: string, colorHint: string): string {
 /**
  * Filter scanned days, apply mapping rules + inline overrides, calculate ShiftCounts, Baht total,
  * Off-Day calendar items, and auto-detect fatigue risk (Quick Turnaround & Double Shifts).
+ *
+ * Supports both MYDUTY screenshot scans ("image") and Calendar .ics feeds ("ics"):
+ * - "ics" preserves multiple distinct shift events on the same date (e.g. Day + OT Night)
+ * - "ics" smart-filters unrecognized / personal events into collapsed ignoredPersonal groups
+ * - "ics" in cutoff mode auto-fills blank dates inside [periodStartDate, periodEndDate] as OFF
  */
 export function aggregateScannedDays(
   days: ScannedDayEntry[],
@@ -280,19 +285,28 @@ export function aggregateScannedDays(
   rates: ShiftRates,
   dateFilter: "cutoff" | "all",
   periodStartDate: string,
-  periodEndDate: string
+  periodEndDate: string,
+  sourceType: "image" | "ics" = "image"
 ): AggregatedScanResult {
-  // Prefer non-faded cells if duplicate dates exist
+  // Deduplicate:
+  // - image: 1 cell per date (prefer non-faded cell over faded overflow cell)
+  // - ics: allow multiple distinct events on the same date; dedupe identical (date, normalizedLabel)
   const deduped = new Map<string, ScannedDayEntry>();
   for (const d of days) {
     if (!d.date || !/^\d{4}-\d{2}-\d{2}$/.test(d.date)) continue;
-    const prev = deduped.get(d.date);
+    const dedupeKey =
+      sourceType === "ics"
+        ? `${d.date}::${normalizeLabelKey(d.rawLabel)}`
+        : d.date;
+    const prev = deduped.get(dedupeKey);
     if (!prev || (prev.isFaded && !d.isFaded)) {
-      deduped.set(d.date, d);
+      deduped.set(dedupeKey, d);
     }
   }
 
-  let filteredDays = Array.from(deduped.values()).sort((a, b) => a.date.localeCompare(b.date));
+  let filteredDays = Array.from(deduped.values()).sort(
+    (a, b) => a.date.localeCompare(b.date) || a.rawLabel.localeCompare(b.rawLabel)
+  );
 
   if (dateFilter === "cutoff" && periodStartDate && periodEndDate) {
     filteredDays = filteredDays.filter(
@@ -306,9 +320,12 @@ export function aggregateScannedDays(
     }
   }
 
-  // Group badges
+  // Group badges and accumulate per-date shift events (ignoring skipped personal events)
   const groupMap = new Map<string, ScannedBadgeGroup>();
-  const resolvedPerDate = new Map<string, { targets: MappedShiftTarget[]; tag: ShiftTypeTag; rawLabel: string }>();
+  const resolvedPerDate = new Map<
+    string,
+    { targets: MappedShiftTarget[]; labels: string[]; explicitOff: boolean }
+  >();
 
   for (const day of filteredDays) {
     const key = getBadgeGroupKey(day.rawLabel, day.colorHint);
@@ -316,11 +333,22 @@ export function aggregateScannedDays(
     if (!group) {
       const matched = matchLabelRule(day.rawLabel, day.colorHint, savedRules);
       const hasOverride = Object.prototype.hasOwnProperty.call(inlineOverrides, key);
-      const targets = hasOverride ? inlineOverrides[key] : matched ? [...matched.targets] : [];
-      const isUnmapped = !hasOverride && !matched;
+      const targets = hasOverride
+        ? inlineOverrides[key]
+        : matched && !matched.isIgnored
+        ? [...matched.targets]
+        : [];
+
+      // For .ics calendars, unrecognized or explicitly ignored events default to collapsed personal-event skip
+      const isIgnoredPersonal =
+        sourceType === "ics" &&
+        !hasOverride &&
+        (!matched || Boolean(matched.isIgnored));
+
+      const isUnmapped = sourceType !== "ics" && !hasOverride && !matched;
       const calendarTag = hasOverride
         ? inferCalendarTag(targets)
-        : matched
+        : matched && !matched.isIgnored
         ? matched.calendarTag
         : "OFF";
 
@@ -334,19 +362,37 @@ export function aggregateScannedDays(
         targets,
         calendarTag,
         isUnmapped,
+        isIgnoredPersonal,
       };
       groupMap.set(key, group);
     }
     group.count += 1;
     group.dates.push(day.date);
-    resolvedPerDate.set(day.date, {
-      targets: group.targets,
-      tag: group.calendarTag,
-      rawLabel: day.rawLabel,
-    });
+
+    // Accumulate date-level shift targets (skip personal/ignored events so they never overwrite a real shift!)
+    if (!group.isIgnoredPersonal) {
+      const existing = resolvedPerDate.get(day.date) || {
+        targets: [],
+        labels: [],
+        explicitOff: false,
+      };
+      if (group.targets.length > 0) {
+        existing.targets.push(...group.targets);
+        existing.labels.push(day.rawLabel);
+      } else {
+        existing.explicitOff = true;
+        if (existing.labels.length === 0) {
+          existing.labels.push(day.rawLabel);
+        }
+      }
+      resolvedPerDate.set(day.date, existing);
+    }
   }
 
   const badgeGroups = Array.from(groupMap.values()).sort((a, b) => {
+    if (Boolean(a.isIgnoredPersonal) !== Boolean(b.isIgnoredPersonal)) {
+      return a.isIgnoredPersonal ? 1 : -1;
+    }
     if (a.isUnmapped !== b.isUnmapped) return a.isUnmapped ? -1 : 1;
     return b.count - a.count;
   });
@@ -354,6 +400,7 @@ export function aggregateScannedDays(
   // Aggregate shift counts
   const shiftCounts: ShiftCounts = { ...DEFAULT_SHIFT_COUNTS };
   for (const group of badgeGroups) {
+    if (group.isIgnoredPersonal) continue;
     for (const t of group.targets) {
       shiftCounts[t] = (shiftCounts[t] || 0) + group.count;
     }
@@ -364,37 +411,71 @@ export function aggregateScannedDays(
     0
   );
 
+  // Build ordered date list for Off-Day Calendar & Fatigue Radar
+  const calendarDateSet = new Set<string>();
+  for (const dateKey of resolvedPerDate.keys()) {
+    calendarDateSet.add(dateKey);
+  }
+
+  // For .ics in cutoff mode, fill blank days inside [periodStartDate, periodEndDate] as OFF
+  // because many calendar users only add working shifts and leave days off empty.
+  if (
+    sourceType === "ics" &&
+    dateFilter === "cutoff" &&
+    periodStartDate &&
+    periodEndDate &&
+    periodStartDate <= periodEndDate
+  ) {
+    const [sy, sm, sd] = periodStartDate.split("-").map((v) => parseInt(v, 10));
+    const [ey, em, ed] = periodEndDate.split("-").map((v) => parseInt(v, 10));
+    const startUtc = Date.UTC(sy, sm - 1, sd);
+    const endUtc = Date.UTC(ey, em - 1, ed);
+    const spanDays = Math.min(45, Math.round((endUtc - startUtc) / (24 * 60 * 60 * 1000)) + 1);
+    for (let i = 0; i < spanDays; i++) {
+      const dt = new Date(startUtc + i * 24 * 60 * 60 * 1000);
+      const ds = `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(
+        dt.getUTCDate()
+      ).padStart(2, "0")}`;
+      calendarDateSet.add(ds);
+    }
+  }
+
+  const sortedCalendarDates = Array.from(calendarDateSet).sort((a, b) => a.localeCompare(b));
+
   // Build DayScheduleItem[] and detect consecutive quick-turnaround (Eve -> Day/Split) + double shifts
   let quickTurnaroundCount = 0;
   let doubleShiftCount = 0;
   let offDaysCount = 0;
 
   const calendarDays: DayScheduleItem[] = [];
-  for (let i = 0; i < filteredDays.length; i++) {
-    const entry = filteredDays[i];
-    const resolved = resolvedPerDate.get(entry.date);
-    const [y, m, d] = entry.date.split("-").map((v) => parseInt(v, 10));
+  for (let i = 0; i < sortedCalendarDates.length; i++) {
+    const dateStr = sortedCalendarDates[i];
+    const resolved = resolvedPerDate.get(dateStr);
+    const targets = resolved?.targets || [];
+    const labelText =
+      resolved && resolved.labels.length > 0 ? resolved.labels.join(" + ") : "Off";
+    const [y, m, d] = dateStr.split("-").map((v) => parseInt(v, 10));
     const dateObj = new Date(y, m - 1, d);
     const dow = dateObj.getDay();
 
-    let shiftTag: ShiftTypeTag = resolved?.tag || "OFF";
+    let shiftTag: ShiftTypeTag = inferCalendarTag(targets);
 
     // Check previous calendar day (exact +1 day apart) for Evening -> Morning quick turnaround
     if (i > 0) {
-      const prevEntry = filteredDays[i - 1];
-      const prevResolved = resolvedPerDate.get(prevEntry.date);
-      const [py, pm, pd] = prevEntry.date.split("-").map((v) => parseInt(v, 10));
+      const prevDateStr = sortedCalendarDates[i - 1];
+      const prevResolved = resolvedPerDate.get(prevDateStr);
+      const prevTargets = prevResolved?.targets || [];
+      const prevTag = inferCalendarTag(prevTargets);
+      const [py, pm, pd] = prevDateStr.split("-").map((v) => parseInt(v, 10));
       const prevDateObj = new Date(py, pm - 1, pd);
       const diffDays = Math.round((dateObj.getTime() - prevDateObj.getTime()) / (1000 * 60 * 60 * 24));
 
       if (
         diffDays === 1 &&
-        prevResolved &&
-        (prevResolved.tag === "A" || prevResolved.targets.includes("a") || prevResolved.targets.includes("ot_a")) &&
-        !prevResolved.targets.includes("n") &&
-        !prevResolved.targets.includes("ot_n") &&
-        resolved &&
-        (resolved.tag === "M" || resolved.tag === "SPLIT" || resolved.targets.includes("m") || resolved.targets.includes("ot_m"))
+        (prevTag === "A" || prevTargets.includes("a") || prevTargets.includes("ot_a")) &&
+        !prevTargets.includes("n") &&
+        !prevTargets.includes("ot_n") &&
+        (shiftTag === "M" || shiftTag === "SPLIT" || targets.includes("m") || targets.includes("ot_m"))
       ) {
         quickTurnaroundCount += 1;
         if (shiftTag === "M") {
@@ -411,15 +492,18 @@ export function aggregateScannedDays(
     }
 
     calendarDays.push({
-      dateStr: entry.date,
+      dateStr,
       dayNum: d,
       monthNum: m,
       yearNum: y,
       dayOfWeekThai: THAI_DAYS[dow],
       isWeekend: dow === 0 || dow === 6,
       shiftType: shiftTag,
-      label: entry.rawLabel,
-      note: `สแกน MYDUTY: ${entry.rawLabel}`,
+      label: labelText,
+      note:
+        sourceType === "ics"
+          ? `นำเข้าปฏิทิน .ics: ${labelText}`
+          : `สแกน MYDUTY: ${labelText}`,
     });
   }
 
@@ -427,6 +511,7 @@ export function aggregateScannedDays(
     filteredDays,
     badgeGroups,
     unmappedCount: badgeGroups.filter((g) => g.isUnmapped).length,
+    ignoredPersonalCount: badgeGroups.filter((g) => g.isIgnoredPersonal).length,
     shiftCounts,
     estimatedTotal,
     calendarDays,
@@ -437,19 +522,25 @@ export function aggregateScannedDays(
 }
 
 /**
- * Merge edited badge mappings from Review Sheet into the user's saved rules cleanly.
+ * Merge edited badge mappings (and optional permanent-ignore calendar rules) into the user's saved rules cleanly.
  */
 export function mergeSavedLabelRules(
   existingRules: ShiftLabelMappingRule[] = [],
   groups: ScannedBadgeGroup[],
-  inlineOverrides: Record<string, MappedShiftTarget[]>
+  inlineOverrides: Record<string, MappedShiftTarget[]>,
+  permanentIgnores: Record<string, boolean> = {}
 ): ShiftLabelMappingRule[] {
   const result = [...existingRules];
   for (const g of groups) {
-    if (!Object.prototype.hasOwnProperty.call(inlineOverrides, g.key)) continue;
-    const targets = inlineOverrides[g.key];
+    const hasOverride = Object.prototype.hasOwnProperty.call(inlineOverrides, g.key);
+    const hasIgnoreFlag = Boolean(permanentIgnores[g.key]);
+    if (!hasOverride && !hasIgnoreFlag) continue;
+
     const norm = normalizeLabelKey(g.rawLabel);
     if (!norm) continue;
+
+    const targets = hasOverride ? inlineOverrides[g.key] : [];
+    const isIgnored = hasIgnoreFlag && targets.length === 0;
 
     const existingIdx = result.findIndex((r) => normalizeLabelKey(r.matchText) === norm);
     const updatedRule: ShiftLabelMappingRule = {
@@ -460,6 +551,7 @@ export function mergeSavedLabelRules(
       targets: [...targets],
       calendarTag: inferCalendarTag(targets),
       isCustom: true,
+      isIgnored,
     };
 
     if (existingIdx >= 0) {

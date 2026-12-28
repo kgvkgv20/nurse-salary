@@ -99,7 +99,7 @@ export const PeriodHeader: React.FC<PeriodHeaderProps> = ({
                 </span>
               ) : (
                 <span className="text-[10px] font-medium text-sky-700 dark:text-sky-300 bg-sky-50 dark:bg-sky-950/70 px-1.5 py-0.5 rounded border border-sky-100 dark:border-sky-800/60">
-                  v2.0
+                  v2.2
                 </span>
               )}
             </div>

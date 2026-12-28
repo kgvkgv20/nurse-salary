@@ -37,7 +37,7 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   title: "NursePay Check - ระบบคำนวณและกระทบยอดค่าเวรพยาบาล",
-  description: "LINE LIFF แอปสำหรับพยาบาล บันทึก คำนวณ และกระทบยอดค่าเวร แยกกระเป๋าสลิปและเวรนอกอย่างแม่นยำ",
+  description: "LINE LIFF แอปสำหรับพยาบาล สแกนตารางเวร คำนวณ และกระทบยอดสลิปโรงพยาบาลอย่างแม่นยำ",
   icons: {
     icon: "/favicon.ico",
   },

@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS public.user_settings (
     shift_times JSONB,
     selected_font VARCHAR DEFAULT 'noto',
     scan_label_mappings JSONB,
+    calendar_ics_url TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now())
 );
@@ -41,6 +42,7 @@ ALTER TABLE public.user_settings ADD COLUMN IF NOT EXISTS enable_direct_wallet B
 ALTER TABLE public.user_settings ADD COLUMN IF NOT EXISTS shift_times JSONB;
 ALTER TABLE public.user_settings ADD COLUMN IF NOT EXISTS selected_font VARCHAR DEFAULT 'noto';
 ALTER TABLE public.user_settings ADD COLUMN IF NOT EXISTS scan_label_mappings JSONB;
+ALTER TABLE public.user_settings ADD COLUMN IF NOT EXISTS calendar_ics_url TEXT;
 ALTER TABLE public.user_settings ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now());
 
 -- 2. Table: extra_presets

@@ -28,6 +28,10 @@ export async function PUT(req: NextRequest) {
       shift_times: body.shift_times || null,
       selected_font: body.selected_font || "noto",
       scan_label_mappings: Array.isArray(body.scan_label_mappings) ? body.scan_label_mappings : null,
+      calendar_ics_url:
+        typeof body.calendar_ics_url === "string" && body.calendar_ics_url.trim()
+          ? body.calendar_ics_url.trim().slice(0, 2048)
+          : null,
       updated_at: new Date().toISOString(),
     })
     .select("*")

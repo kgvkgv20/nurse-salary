@@ -18,7 +18,6 @@ const TARGET_LABELS: { key: MappedShiftTarget; label: string }[] = [
   { key: "ot_m", label: "OT เช้า" },
   { key: "ot_a", label: "OT บ่าย" },
   { key: "ot_n", label: "OT ดึก" },
-  { key: "holiday", label: "วันหยุด" },
 ];
 
 interface LabelMappingModalProps {
@@ -37,6 +36,7 @@ export const LabelMappingModal: React.FC<LabelMappingModalProps> = ({
   const [mounted, setMounted] = useState(false);
   const [newLabel, setNewLabel] = useState("");
   const [newTargets, setNewTargets] = useState<MappedShiftTarget[]>(["ot_n"]);
+  const [newIsIgnored, setNewIsIgnored] = useState<boolean>(false);
   const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
@@ -46,6 +46,7 @@ export const LabelMappingModal: React.FC<LabelMappingModalProps> = ({
   if (!isOpen || !mounted) return null;
 
   const toggleNewTarget = (t: MappedShiftTarget) => {
+    setNewIsIgnored(false);
     setNewTargets((prev) =>
       prev.includes(t) ? prev.filter((x) => x !== t) : [...prev, t]
     );
@@ -61,14 +62,16 @@ export const LabelMappingModal: React.FC<LabelMappingModalProps> = ({
         id: generateUUID(),
         matchText: norm,
         displayLabel: newLabel.trim(),
-        targets: [...newTargets],
-        calendarTag: inferCalendarTag(newTargets),
+        targets: newIsIgnored ? [] : [...newTargets],
+        calendarTag: newIsIgnored ? "OFF" : inferCalendarTag(newTargets),
         isCustom: true,
+        isIgnored: newIsIgnored,
       };
       const filtered = savedRules.filter((r) => normalizeLabelKey(r.matchText) !== norm);
       await onSaveRules([rule, ...filtered]);
       setNewLabel("");
       setNewTargets(["ot_n"]);
+      setNewIsIgnored(false);
     } finally {
       setIsSaving(false);
     }
@@ -130,14 +133,31 @@ export const LabelMappingModal: React.FC<LabelMappingModalProps> = ({
             <div className="flex flex-wrap gap-1.5">
               <button
                 type="button"
-                onClick={() => setNewTargets([])}
+                onClick={() => {
+                  setNewTargets([]);
+                  setNewIsIgnored(false);
+                }}
                 className={`h-7 px-2 rounded-lg text-[10px] font-semibold border ${
-                  newTargets.length === 0
+                  newTargets.length === 0 && !newIsIgnored
                     ? "bg-slate-700 text-white border-slate-700"
                     : "bg-white dark:bg-slate-800 text-slate-500 border-slate-200 dark:border-slate-700"
                 }`}
               >
                 Off / ไม่คิดเงิน
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setNewTargets([]);
+                  setNewIsIgnored(true);
+                }}
+                className={`h-7 px-2 rounded-lg text-[10px] font-semibold border ${
+                  newIsIgnored
+                    ? "bg-slate-600 text-white border-slate-600"
+                    : "bg-white dark:bg-slate-800 text-slate-500 border-slate-200 dark:border-slate-700"
+                }`}
+              >
+                ข้ามถาวร (ปฏิทิน)
               </button>
               {TARGET_LABELS.map((t) => (
                 <button
@@ -188,8 +208,14 @@ export const LabelMappingModal: React.FC<LabelMappingModalProps> = ({
                     <span className="font-bold text-slate-900 dark:text-slate-100 block truncate">
                       {rule.displayLabel}
                     </span>
-                    <span className="text-[10px] text-sky-700 dark:text-sky-300">
-                      {rule.targets.length === 0
+                    <span
+                      className={`text-[10px] ${
+                        rule.isIgnored ? "text-slate-500" : "text-sky-700 dark:text-sky-300"
+                      }`}
+                    >
+                      {rule.isIgnored
+                        ? "ข้ามถาวร (ไม่ใช่เวรในปฏิทิน)"
+                        : rule.targets.length === 0
                         ? "Off / ไม่คิดเงิน"
                         : rule.targets
                             .map((t) => TARGET_LABELS.find((x) => x.key === t)?.label || t)

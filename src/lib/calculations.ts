@@ -183,16 +183,22 @@ export function calculatePeriodSummary(
     ot_m: { count: counts.ot_m || 0, rate: rates.ot_m || 0, total: (counts.ot_m || 0) * (rates.ot_m || 0) },
     ot_a: { count: counts.ot_a || 0, rate: rates.ot_a || 0, total: (counts.ot_a || 0) * (rates.ot_a || 0) },
     ot_n: { count: counts.ot_n || 0, rate: rates.ot_n || 0, total: (counts.ot_n || 0) * (rates.ot_n || 0) },
-    holiday: { count: counts.holiday || 0, rate: rates.holiday || 0, total: (counts.holiday || 0) * (rates.holiday || 0) },
+    holiday: { count: 0, rate: 0, total: 0 },
   };
 
-  const shiftSum = Object.values(shiftTotals).reduce((sum, item) => sum + item.total, 0);
+  const shiftSum =
+    shiftTotals.m.total +
+    shiftTotals.a.total +
+    shiftTotals.n.total +
+    shiftTotals.ot_m.total +
+    shiftTotals.ot_a.total +
+    shiftTotals.ot_n.total;
 
-  // Extra logs
+  // Extra logs (Hospital slip only)
   let extraHospitalSum = 0;
   let deductHospitalSum = 0;
-  let directPaidSum = 0;
-  let directPendingSum = 0;
+  const directPaidSum = 0;
+  const directPendingSum = 0;
 
   for (const log of extraLogs) {
     if (log.payout_channel === "HOSPITAL") {
@@ -201,17 +207,10 @@ export function calculatePeriodSummary(
       } else {
         extraHospitalSum += Number(log.amount) || 0;
       }
-    } else {
-      // DIRECT
-      if (log.is_paid) {
-        directPaidSum += Number(log.amount) || 0;
-      } else {
-        directPendingSum += Number(log.amount) || 0;
-      }
     }
   }
 
-  const directTotalSum = directPaidSum + directPendingSum;
+  const directTotalSum = 0;
 
   const baseSalaryAmount = settings.include_base_salary ? Number(settings.base_salary) || 0 : 0;
   const expectedHospitalSlip = shiftSum + extraHospitalSum - deductHospitalSum + baseSalaryAmount;
@@ -234,7 +233,7 @@ export function calculatePeriodSummary(
     }
   }
 
-  const grandTotal = expectedHospitalSlip + directTotalSum;
+  const grandTotal = expectedHospitalSlip;
 
   return {
     period,
@@ -770,27 +769,24 @@ export function buildMonthlyAnalyticsRecord(
   const otShiftPay =
     (counts.ot_m || 0) * (rates.ot_m || 0) +
     (counts.ot_a || 0) * (rates.ot_a || 0) +
-    (counts.ot_n || 0) * (rates.ot_n || 0) +
-    (counts.holiday || 0) * (rates.holiday || 0);
+    (counts.ot_n || 0) * (rates.ot_n || 0);
 
   let extraHosp = 0;
   let deductPay = 0;
-  let directIncome = 0;
+  const directIncome = 0;
 
   for (const log of periodLogs) {
     const amt = Number(log.amount) || 0;
     if (log.payout_channel === "HOSPITAL") {
       if (log.log_type === "SELL_SHIFT") deductPay += amt;
       else extraHosp += amt;
-    } else if (settings.enable_direct_wallet !== false) {
-      directIncome += amt;
     }
   }
 
   const otPay = otShiftPay + extraHosp;
   const baseSalary = settings.include_base_salary ? Number(settings.base_salary) || 0 : 0;
   const hospitalSlip = normalShiftPay + otPay - deductPay + baseSalary;
-  const totalIncome = hospitalSlip + directIncome;
+  const totalIncome = hospitalSlip;
 
   const actualSlipAmount =
     period.actual_slip_amount !== null && period.actual_slip_amount !== undefined
@@ -948,14 +944,13 @@ export function computeMultiYearAnalytics(
     shiftTotals.ot_m += r.shiftCounts.ot_m || 0;
     shiftTotals.ot_a += r.shiftCounts.ot_a || 0;
     shiftTotals.ot_n += r.shiftCounts.ot_n || 0;
-    shiftTotals.holiday += r.shiftCounts.holiday || 0;
     if (r.actualSlipAmount !== null) {
       reconciledCount++;
       if (r.isMatched) matchedCount++;
     }
   }
 
-  const totalOtShifts = shiftTotals.ot_m + shiftTotals.ot_a + shiftTotals.ot_n + shiftTotals.holiday;
+  const totalOtShifts = shiftTotals.ot_m + shiftTotals.ot_a + shiftTotals.ot_n;
 
   return {
     availableYears,
@@ -998,11 +993,9 @@ export function computeSavingCashFlow(
     summary.shiftTotals.ot_m.total +
     summary.shiftTotals.ot_a.total +
     summary.shiftTotals.ot_n.total +
-    summary.shiftTotals.holiday.total +
     summary.extraHospitalSum;
 
-  const directIncomeForPlan =
-    summary.settings.enable_direct_wallet === false ? 0 : summary.directTotalSum;
+  const directIncomeForPlan = 0;
 
   const baseSalaryForPlan = savingPlan.include_base_salary
     ? Number(summary.settings.base_salary) || 0

@@ -65,6 +65,7 @@ export function mapDbSettingsToApp(row: Record<string, unknown>, fallbackUserId:
     scan_label_mappings: Array.isArray(row.scan_label_mappings)
       ? (row.scan_label_mappings as UserSettings["scan_label_mappings"])
       : undefined,
+    calendar_ics_url: row.calendar_ics_url ? String(row.calendar_ics_url) : undefined,
     created_at: row.created_at ? String(row.created_at) : undefined,
     updated_at: row.updated_at ? String(row.updated_at) : undefined,
   };

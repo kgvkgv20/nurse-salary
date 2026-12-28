@@ -14,7 +14,7 @@ export const DEFAULT_RATES: ShiftRates = {
   ot_m: 750,   // OT เช้า
   ot_a: 750,   // OT บ่าย
   ot_n: 800,   // OT ดึก
-  holiday: 300,// บวกเพิ่มวันหยุดนักขัตฤกษ์ / เวรควง
+  holiday: 0,  // (deprecated — kept 0 for DB backward compatibility)
   ot_hr: 120,  // OT รายชั่วโมง
 };
 
@@ -51,7 +51,6 @@ export const SHIFT_CONFIG: {
   { key: "ot_m", label: "OT เช้า (เต็มกะ)", badge: "OT-ช", color: "bg-emerald-100/90 text-emerald-800 border-emerald-200", defaultTime: "08:00 - 16:00" },
   { key: "ot_a", label: "OT บ่าย (เต็มกะ)", badge: "OT-บ", color: "bg-cyan-100/90 text-cyan-800 border-cyan-200", defaultTime: "16:00 - 24:00" },
   { key: "ot_n", label: "OT ดึก (เต็มกะ)", badge: "OT-ด", color: "bg-purple-100/90 text-purple-800 border-purple-200", defaultTime: "00:00 - 08:00" },
-  { key: "holiday", label: "บวกเพิ่มวันหยุด / เวรควง", badge: "หยุด", color: "bg-rose-100/90 text-rose-800 border-rose-200", defaultTime: "วันหยุดนักขัตฤกษ์" },
 ];
 
 export const LOG_TYPE_CONFIG: {
@@ -97,7 +96,7 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   payout_month_offset: 1,
   include_base_salary: false,
   base_salary: 24500,
-  enable_direct_wallet: true,
+  enable_direct_wallet: false,
   default_rates: DEFAULT_RATES,
   shift_times: DEFAULT_SHIFT_TIMES,
   selected_font: "noto",
