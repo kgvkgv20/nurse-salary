@@ -254,6 +254,16 @@ export default function Home() {
     setSettings(nextSettings);
   };
 
+  const handleSaveCalendarUrl = async (url: string) => {
+    const cleaned = url.trim();
+    const nextSettings: UserSettings = {
+      ...settings,
+      calendar_ics_url: cleaned || undefined,
+    };
+    await saveUserSettings(nextSettings, authMode);
+    setSettings(nextSettings);
+  };
+
   const handleApplyScannedSchedule = async (payload: ScanConfirmPayload) => {
     if (!currentPeriod) return;
 
@@ -414,10 +424,7 @@ export default function Home() {
     liff.clearNewUserFlag();
   };
 
-  const pendingCount =
-    settings.enable_direct_wallet === false
-      ? 0
-      : extraLogs.filter((l) => l.payout_channel === "DIRECT" && !l.is_paid).length;
+  const pendingCount = 0;
 
   const hidePeriodSelector = currentTab === "analytics" || currentTab === "settings";
 
@@ -500,6 +507,7 @@ export default function Home() {
                       onSaveShiftCounts={handleSaveShiftCounts}
                       onApplyScannedSchedule={handleApplyScannedSchedule}
                       onSaveLabelRules={handleSaveLabelRules}
+                      onSaveCalendarUrl={handleSaveCalendarUrl}
                       onSwitchToSummary={() => setMonthSubTab("summary")}
                     />
                   ) : (
@@ -573,6 +581,7 @@ export default function Home() {
                   onSaveShiftCounts={handleSaveShiftCounts}
                   onApplyScannedSchedule={handleApplyScannedSchedule}
                   onSaveLabelRules={handleSaveLabelRules}
+                  onSaveCalendarUrl={handleSaveCalendarUrl}
                   onSwitchToSummary={() => {
                     setCurrentTab("dashboard");
                     setMonthSubTab("summary");
@@ -620,7 +629,7 @@ export default function Home() {
             lineUserId={userId}
             presets={presets}
             goals={goals}
-            enableDirectWallet={settings.enable_direct_wallet !== false}
+            enableDirectWallet={false}
             hourlyRate={
               (currentPeriod.rates_snapshot && currentPeriod.rates_snapshot.ot_hr) ||
               settings.default_rates.ot_hr ||

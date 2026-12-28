@@ -32,6 +32,10 @@ export async function POST(req: NextRequest) {
         scan_label_mappings: Array.isArray(body.settings.scan_label_mappings)
           ? body.settings.scan_label_mappings
           : null,
+        calendar_ics_url:
+          typeof body.settings.calendar_ics_url === "string" && body.settings.calendar_ics_url.trim()
+            ? body.settings.calendar_ics_url.trim().slice(0, 2048)
+            : null,
         updated_at: new Date().toISOString(),
       });
     }

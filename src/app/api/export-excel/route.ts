@@ -46,15 +46,12 @@ async function createExcelWorkbook(
   sheet1.columns = [
     { header: "รอบวิก", key: "period_label", width: 22 },
     { header: "ช่วงวันที่ขึ้นเวร", key: "shift_range", width: 26 },
-    { header: "เวรปกติ (บ/ด)", key: "normal_shifts", width: 16 },
-    { header: "เวร OT (ชม/บ/ด)", key: "ot_shifts", width: 16 },
-    { header: "เวรวันหยุด", key: "holiday_shifts", width: 14 },
+    { header: "เวรปกติ (ช/บ/ด)", key: "normal_shifts", width: 16 },
+    { header: "เวร OT (ช/บ/ด)", key: "ot_shifts", width: 16 },
     { header: "ยอดรอเข้าสลิป รพ. (บาท)", key: "expected_slip", width: 24 },
     { header: "ยอดเข้าจริงตามสลิป (บาท)", key: "actual_slip", width: 24 },
     { header: "ส่วนต่าง (บาท)", key: "delta_slip", width: 16 },
     { header: "สถานะสลิป", key: "slip_status", width: 18 },
-    { header: "รายได้เวรนอกสลิป (บาท)", key: "direct_income", width: 24 },
-    { header: "รวมรายได้สุทธิ (บาท)", key: "grand_total", width: 22 },
     { header: "หมายเหตุ / โน้ตตรวจสลิป", key: "note", width: 32 },
   ];
 
@@ -73,20 +70,16 @@ async function createExcelWorkbook(
   for (const p of periods) {
     const normalCount = (p.counts?.m || 0) + (p.counts?.a || 0) + (p.counts?.n || 0);
     const otCount = (p.counts?.ot_m || 0) + (p.counts?.ot_a || 0) + (p.counts?.ot_n || 0);
-    const holidayCount = p.counts?.holiday || 0;
 
     const row = sheet1.addRow({
       period_label: p.periodLabel || p.period_key,
       shift_range: p.shiftRange || "-",
       normal_shifts: normalCount,
       ot_shifts: otCount,
-      holiday_shifts: holidayCount,
       expected_slip: p.expectedHospitalSlip,
       actual_slip: p.actualSlipAmount !== null && p.actualSlipAmount !== undefined ? p.actualSlipAmount : "-",
       delta_slip: p.actualSlipAmount !== null && p.actualSlipAmount !== undefined ? p.deltaSlip : "-",
       slip_status: p.slipStatusLabel || "-",
-      direct_income: p.directIncome,
-      grand_total: p.grandTotal,
       note: p.reconcile_note || "",
     });
 
@@ -98,8 +91,6 @@ async function createExcelWorkbook(
       row.getCell("actual_slip").numFmt = "#,##0.00";
       row.getCell("delta_slip").numFmt = "#,##0.00";
     }
-    row.getCell("direct_income").numFmt = "#,##0.00";
-    row.getCell("grand_total").numFmt = "#,##0.00";
 
     if (typeof p.deltaSlip === "number" && p.actualSlipAmount !== null) {
       if (p.deltaSlip < 0) {

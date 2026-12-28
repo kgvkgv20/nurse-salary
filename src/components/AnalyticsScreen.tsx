@@ -75,8 +75,7 @@ export const AnalyticsScreen: React.FC<AnalyticsScreenProps> = ({
   const grandSum = Math.max(1, analytics.totalIncome);
   const pctNormal = Math.round((analytics.totalNormalShiftPay / grandSum) * 100);
   const pctOt = Math.round((analytics.totalOtPay / grandSum) * 100);
-  const pctDirect = Math.round((analytics.totalDirectIncome / grandSum) * 100);
-  const pctBase = Math.max(0, 100 - pctNormal - pctOt - pctDirect);
+  const pctBase = Math.max(0, 100 - pctNormal - pctOt);
 
   const handleExportExcel = async (exportAllYears: boolean) => {
     try {
@@ -321,11 +320,6 @@ export const AnalyticsScreen: React.FC<AnalyticsScreenProps> = ({
             <span className="inline-flex items-center gap-1">
               <span className="w-2 h-2 rounded-sm bg-emerald-500" /> OT
             </span>
-            {analytics.totalDirectIncome > 0 && (
-              <span className="inline-flex items-center gap-1">
-                <span className="w-2 h-2 rounded-sm bg-amber-400" /> นอก
-              </span>
-            )}
           </div>
         </div>
 
@@ -351,11 +345,6 @@ export const AnalyticsScreen: React.FC<AnalyticsScreenProps> = ({
                 <span className="text-emerald-700 dark:text-emerald-300">
                   OT: <strong>฿{formatBaht(activePoint.otPay)}</strong>
                 </span>
-                {activePoint.directIncome > 0 && (
-                  <span className="text-amber-700 dark:text-amber-400">
-                    เวรนอก: <strong>฿{formatBaht(activePoint.directIncome)}</strong>
-                  </span>
-                )}
                 {activePoint.baseSalary > 0 && (
                   <span className="text-slate-500 dark:text-slate-400">
                     ฐาน: <strong>฿{formatBaht(activePoint.baseSalary)}</strong>
@@ -414,7 +403,6 @@ export const AnalyticsScreen: React.FC<AnalyticsScreenProps> = ({
                 const isSelected = activePoint?.key === pt.key;
                 const hNormal = (pt.normalShiftPay / maxPointValue) * 140;
                 const hOt = (pt.otPay / maxPointValue) * 140;
-                const hDirect = (pt.directIncome / maxPointValue) * 140;
                 const hBase = (pt.baseSalary / maxPointValue) * 140;
 
                 return (
@@ -441,9 +429,6 @@ export const AnalyticsScreen: React.FC<AnalyticsScreenProps> = ({
                       )}
                       {hOt > 0 && (
                         <div className="w-full bg-emerald-500" style={{ height: `${Math.max(3, hOt)}px` }} />
-                      )}
-                      {hDirect > 0 && (
-                        <div className="w-full bg-amber-400" style={{ height: `${Math.max(2, hDirect)}px` }} />
                       )}
                       {pt.totalIncome === 0 && (
                         <div className="w-full bg-slate-200 dark:bg-slate-800 h-1 rounded-full" />
@@ -480,7 +465,6 @@ export const AnalyticsScreen: React.FC<AnalyticsScreenProps> = ({
           <div className="w-full h-3 rounded-full overflow-hidden flex bg-slate-100 dark:bg-slate-800">
             {pctNormal > 0 && <div className="h-full bg-sky-500" style={{ width: `${pctNormal}%` }} />}
             {pctOt > 0 && <div className="h-full bg-emerald-500" style={{ width: `${pctOt}%` }} />}
-            {pctDirect > 0 && <div className="h-full bg-amber-400" style={{ width: `${pctDirect}%` }} />}
             {pctBase > 0 && analytics.totalBaseSalary > 0 && (
               <div className="h-full bg-slate-400" style={{ width: `${pctBase}%` }} />
             )}
@@ -494,12 +478,6 @@ export const AnalyticsScreen: React.FC<AnalyticsScreenProps> = ({
               <span className="w-2 h-2 rounded-full bg-emerald-500" />
               OT รวม {pctOt}%
             </span>
-            {analytics.totalDirectIncome > 0 && (
-              <span className="inline-flex items-center gap-1">
-                <span className="w-2 h-2 rounded-full bg-amber-400" />
-                เวรนอก {pctDirect}%
-              </span>
-            )}
             {analytics.totalBaseSalary > 0 && (
               <span className="inline-flex items-center gap-1">
                 <span className="w-2 h-2 rounded-full bg-slate-400" />
@@ -532,7 +510,7 @@ export const AnalyticsScreen: React.FC<AnalyticsScreenProps> = ({
           </div>
 
           <div className="p-3 rounded-xl bg-emerald-50/60 dark:bg-emerald-950/30 border border-emerald-100 dark:border-emerald-900/50">
-            <span className="text-[10px] font-medium text-emerald-700 dark:text-emerald-300 block">OT + วันหยุดรวม</span>
+            <span className="text-[10px] font-medium text-emerald-700 dark:text-emerald-300 block">OT รวมสะสม</span>
             <div className="flex items-baseline gap-1 mt-0.5 tabular-nums">
               <strong className="text-lg font-extrabold text-slate-900 dark:text-slate-100">
                 {analytics.totalOtShifts}
@@ -634,7 +612,6 @@ export const AnalyticsScreen: React.FC<AnalyticsScreenProps> = ({
                   </div>
                   <span className="text-[10px] text-slate-500 block truncate tabular-nums">
                     {rec.totalHours} ชม. • OT ฿{formatBaht(rec.otPay)}
-                    {rec.directIncome > 0 ? ` • นอก ฿${formatBaht(rec.directIncome)}` : ""}
                   </span>
                 </div>
               </div>

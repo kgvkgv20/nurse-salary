@@ -94,9 +94,9 @@ export const BottomNav: React.FC<BottomNavProps> = ({
           <button
             onClick={onOpenQuickAdd}
             data-testid="nav-quick-add"
-            aria-label="จดงานงอกหรือออมเงินด่วน"
+            aria-label="จด OT งอกหรือออมเงินด่วน"
             className="w-12 h-12 -mt-5 rounded-full bg-sky-600 hover:bg-sky-700 active:scale-[0.90] text-white flex items-center justify-center transition-all border-4 border-[#f1f6fb] dark:border-[#080d16] shadow-md group"
-            title="จดงานงอก เวรนอก หรือออมเงินด่วน"
+            title="จด OT งอก หรือออมเงินด่วน"
           >
             <Plus
               className="w-6 h-6 group-hover:rotate-90 transition-transform duration-200"

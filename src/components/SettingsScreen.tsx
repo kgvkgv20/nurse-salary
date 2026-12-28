@@ -17,7 +17,6 @@ import {
   Moon,
   Type,
   ArrowLeft,
-  Users,
   Cloud,
   LogIn,
   LogOut,
@@ -74,7 +73,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const [payoutOffset, setPayoutOffset] = useState(settings.payout_month_offset);
   const [includeBaseSalary, setIncludeBaseSalary] = useState(settings.include_base_salary);
   const [baseSalary, setBaseSalary] = useState(settings.base_salary);
-  const [enableDirectWallet, setEnableDirectWallet] = useState(settings.enable_direct_wallet !== false);
   const [rates, setRates] = useState<ShiftRates>({ ...settings.default_rates });
 
   const [shiftTimes, setShiftTimes] = useState<ShiftTimesMap>({
@@ -84,7 +82,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
   const [newPresetTitle, setNewPresetTitle] = useState("");
   const [newPresetAmount, setNewPresetAmount] = useState("");
-  const [newPresetChannel, setNewPresetChannel] = useState<"HOSPITAL" | "DIRECT">("DIRECT");
 
   const [isSaving, setIsSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
@@ -152,36 +149,12 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         payout_month_offset: payoutOffset,
         include_base_salary: includeBaseSalary,
         base_salary: baseSalary,
-        enable_direct_wallet: enableDirectWallet,
+        enable_direct_wallet: false,
         default_rates: rates,
         shift_times: shiftTimes,
       });
       setSaveSuccess(true);
       setTimeout(() => setSaveSuccess(false), 2000);
-    } finally {
-      setIsSaving(false);
-    }
-  };
-
-  const handleToggleDirectWallet = async (enabled: boolean) => {
-    setEnableDirectWallet(enabled);
-    try {
-      setIsSaving(true);
-      await onSaveSettings({
-        ...settings,
-        display_name: displayName,
-        cutoff_start_day: cutoffDay,
-        payout_month_offset: payoutOffset,
-        include_base_salary: includeBaseSalary,
-        base_salary: baseSalary,
-        enable_direct_wallet: enabled,
-        default_rates: rates,
-        shift_times: shiftTimes,
-      });
-      setSaveSuccess(true);
-      setTimeout(() => setSaveSuccess(false), 2000);
-    } catch (err) {
-      console.error("Auto-save failed for wallet 2 toggle:", err);
     } finally {
       setIsSaving(false);
     }
@@ -195,7 +168,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
       line_user_id: settings.line_user_id,
       title: newPresetTitle.trim(),
       default_amount: amount,
-      payout_channel: newPresetChannel,
+      payout_channel: "HOSPITAL",
       is_active: true,
     });
     setNewPresetTitle("");
@@ -227,7 +200,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             )}
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            รอบตัดวิก เรตค่าเวร เวลาทำงาน และคลินิกประจำ
+            รอบตัดวิก เรตค่าเวร เวลาทำงาน และรายการ OT ประจำ
           </p>
         </div>
 
@@ -575,45 +548,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         )}
       </div>
 
-      {/* 4. Enable/Disable Wallet 2 (Direct/Peer Shifts) */}
-      <div className="bg-white dark:bg-[#0e1726] rounded-2xl p-4 border border-sky-100 dark:border-sky-900 shadow-2xs space-y-2.5">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2 text-xs font-semibold text-slate-900 dark:text-slate-100">
-            <Users className="w-4 h-4 text-amber-600 dark:text-amber-400" strokeWidth={1.8} />
-            <span>กระเป๋าที่ 2: เวรนอก & เวรแทนเพื่อน</span>
-          </div>
-
-          <div className="flex items-center gap-2.5">
-            <span className={`text-xs font-semibold transition-colors ${enableDirectWallet ? "text-amber-600 dark:text-amber-400" : "text-slate-400"}`}>
-              {enableDirectWallet ? "เปิดใช้งาน" : "ปิดการใช้งาน"}
-            </span>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={enableDirectWallet}
-              data-testid="toggle-wallet-2"
-              onClick={() => handleToggleDirectWallet(!enableDirectWallet)}
-              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-amber-500 active:scale-95 ${
-                enableDirectWallet ? "bg-amber-600" : "bg-slate-300 dark:bg-slate-700"
-              }`}
-            >
-              <span
-                className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-md ring-0 transition duration-200 ease-in-out ${
-                  enableDirectWallet ? "translate-x-5" : "translate-x-0"
-                }`}
-              />
-            </button>
-          </div>
-        </div>
-
-        <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-          {enableDirectWallet
-            ? "เปิดใช้งานอยู่: แสดงการ์ดติดตามเงินเวรแทนเพื่อน/คลินิกนอก และปุ่มคัดลอกข้อความทวงเงินบนหน้าแรก (สลับแล้วบันทึกอัตโนมัติ)"
-            : "ปิดการใช้งานอยู่: ซ่อนการ์ดกระเป๋าที่ 2 บนหน้าแรกทั้งหมด เพื่อให้หน้าจอสะอาด กระชับ และโฟกัสเฉพาะสลิปโรงพยาบาล (สลับแล้วบันทึกอัตโนมัติ)"}
-        </p>
-      </div>
-
-      {/* 5. Shift Rates */}
+      {/* 4. Shift Rates */}
       <div className="bg-white dark:bg-[#0e1726] rounded-2xl p-4 border border-sky-100 dark:border-sky-900 shadow-2xs space-y-2.5">
         <div className="flex items-center gap-2 text-xs font-semibold text-slate-900 dark:text-slate-100">
           <Briefcase className="w-4 h-4 text-sky-600 dark:text-sky-400" strokeWidth={1.8} />
@@ -662,77 +597,68 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         </div>
       </div>
 
-      {/* 5. Presets */}
+      {/* 5. Hospital OT Presets */}
       <div className="bg-white dark:bg-[#0e1726] rounded-2xl p-4 border border-sky-100 dark:border-sky-900 shadow-2xs space-y-2.5">
         <div className="flex items-center gap-2 text-xs font-semibold text-slate-900 dark:text-slate-100">
           <Building2 className="w-4 h-4 text-sky-600 dark:text-sky-400" strokeWidth={1.8} />
-          <span>รายการเวรนอกและคลินิกประจำ (Presets)</span>
+          <span>รายการ OT งอกประจำ (Presets)</span>
         </div>
 
         <div className="space-y-1.5">
-          {presets.map((preset) => (
-            <div
-              key={preset.id}
-              className="flex items-center justify-between p-2.5 rounded-xl bg-[#f0f6fc]/70 dark:bg-slate-800/60 border border-sky-100 dark:border-slate-700/60 text-xs"
-            >
-              <div>
-                <span className="font-semibold text-slate-900 dark:text-slate-100">
-                  {preset.title}
-                </span>
-                <div className="text-[10px] text-slate-500 tabular-nums mt-0.5">
-                  ฿{formatBaht(preset.default_amount)} •{" "}
-                  {preset.payout_channel === "HOSPITAL" ? "เข้าสลิป" : "รับโอนตรง"}
-                </div>
-              </div>
-
-              <button
-                onClick={() => onDeletePreset(preset.id)}
-                className="w-8 h-8 flex items-center justify-center text-slate-400 hover:text-rose-500 rounded-lg transition-colors"
-                title="ลบรายการนี้"
+          {presets
+            .filter((p) => p.payout_channel === "HOSPITAL")
+            .map((preset) => (
+              <div
+                key={preset.id}
+                className="flex items-center justify-between p-2.5 rounded-xl bg-[#f0f6fc]/70 dark:bg-slate-800/60 border border-sky-100 dark:border-slate-700/60 text-xs"
               >
-                <Trash2 className="w-4 h-4" />
-              </button>
-            </div>
-          ))}
+                <div>
+                  <span className="font-semibold text-slate-900 dark:text-slate-100">
+                    {preset.title}
+                  </span>
+                  <div className="text-[10px] text-slate-500 tabular-nums mt-0.5">
+                    ฿{formatBaht(preset.default_amount)} • เข้าสลิป รพ.
+                  </div>
+                </div>
+
+                <button
+                  onClick={() => onDeletePreset(preset.id)}
+                  className="w-8 h-8 flex items-center justify-center text-slate-400 hover:text-rose-500 rounded-lg transition-colors"
+                  title="ลบรายการนี้"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
+            ))}
         </div>
 
         {/* Add Preset Form */}
         <form onSubmit={handleAddNewPreset} className="pt-2 border-t border-sky-100 dark:border-sky-900/60 space-y-2">
           <span className="text-[11px] text-slate-500 block font-medium">
-            + เพิ่มคลินิกหรือเวรประจำใหม่:
+            + เพิ่มรายการ OT งอกประจำใหม่:
           </span>
           <div className="grid grid-cols-2 gap-2">
             <input
               type="text"
-              placeholder="ชื่อคลินิก / รายการ"
+              placeholder="ชื่อรายการ เช่น OT อยู่ต่อ 2 ชม."
               value={newPresetTitle}
               onChange={(e) => setNewPresetTitle(e.target.value)}
               className="h-10 px-3 bg-[#f7fbfe] dark:bg-slate-900 border border-sky-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-slate-100"
             />
             <input
               type="number"
-              placeholder="เรตค่าจ้าง (บาท)"
+              placeholder="จำนวนเงิน (บาท)"
               value={newPresetAmount}
               onChange={(e) => setNewPresetAmount(e.target.value)}
               className="h-10 px-3 bg-[#f7fbfe] dark:bg-slate-900 border border-sky-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-slate-100 tabular-nums"
             />
           </div>
-          <div className="flex gap-2">
-            <select
-              value={newPresetChannel}
-              onChange={(e) => setNewPresetChannel(e.target.value as any)}
-              className="h-10 px-3 bg-[#f7fbfe] dark:bg-slate-900 border border-sky-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-slate-100 flex-1"
-            >
-              <option value="DIRECT">รับโอนตรง / เงินสด</option>
-              <option value="HOSPITAL">เข้าสลิปโรงพยาบาล</option>
-            </select>
-            <button
-              type="submit"
-              className="h-10 px-4 bg-sky-600 hover:bg-sky-700 text-white rounded-xl text-xs font-semibold active:scale-[0.96] transition-all shadow-2xs"
-            >
-              เพิ่ม
-            </button>
-          </div>
+          <button
+            type="submit"
+            className="w-full h-10 px-4 bg-sky-600 hover:bg-sky-700 text-white rounded-xl text-xs font-semibold active:scale-[0.96] transition-all shadow-2xs"
+          >
+            เพิ่มรายการ OT ประจำ
+          </button>
         </form>
       </div>
 

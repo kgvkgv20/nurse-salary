@@ -511,7 +511,7 @@ export const SavingPlanScreen: React.FC<SavingPlanScreenProps> = ({
             </div>
             <div className="p-2.5 rounded-xl bg-[#f7fbfe] dark:bg-slate-900 border border-emerald-100 dark:border-slate-800">
               <label className="text-[10px] text-emerald-700 dark:text-emerald-400 block mb-1">
-                ออมค่า OT / เวรนอก (%)
+                ออมค่า OT (%)
               </label>
               <input
                 type="number"

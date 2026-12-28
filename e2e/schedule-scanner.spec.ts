@@ -34,22 +34,25 @@ test.describe("MYDUTY AI Schedule Scanner & Shift Tally Redesign", () => {
     const initialReviewTotal = await page.locator('[data-testid="scan-review-total"]').innerText();
     expect(initialReviewTotal).toContain("9,190");
 
-    // Inline remap: add "วันหยุด" (+300) to "Day (P LT)" (1 day -> +300 = 9,490)
+    // Inline remap: add "OT บ่าย" (+750) to "Day (P LT)" (1 day -> +750 = 9,940)
+    // Also verify legacy "วันหยุด" chip is completely removed from Review Sheet
     const dayPltCard = page.locator('[data-testid="scan-badge-day (p lt)"]');
-    await dayPltCard.locator('button:has-text("วันหยุด")').click();
-    await expect(page.locator('[data-testid="scan-review-total"]')).toContainText("9,490");
+    await expect(dayPltCard.locator('button:has-text("วันหยุด")')).toHaveCount(0);
+    await dayPltCard.locator('button:has-text("OT บ่าย")').click();
+    await expect(page.locator('[data-testid="scan-review-total"]')).toContainText("9,940");
 
     // 5. Confirm & apply (replaces tally counts, saves custom rule, syncs calendar & fatigue)
     await page.locator('[data-testid="scan-confirm-apply-btn"]').click();
     await expect(page.locator('[data-testid="scan-review-sheet"]')).not.toBeVisible();
 
     // Verify tally live total & individual stepper inputs updated immediately
-    await expect(page.locator('[data-testid="tally-live-total"]')).toContainText("9,490");
+    await expect(page.locator('[data-testid="tally-live-total"]')).toContainText("9,940");
     await expect(page.locator('[data-testid="tally-input-a"]')).toHaveValue("10"); // 8 Eve + 2 บ/Night
     await expect(page.locator('[data-testid="tally-input-n"]')).toHaveValue("4");
     await expect(page.locator('[data-testid="tally-input-ot_m"]')).toHaveValue("1");
+    await expect(page.locator('[data-testid="tally-input-ot_a"]')).toHaveValue("1");
     await expect(page.locator('[data-testid="tally-input-ot_n"]')).toHaveValue("5"); // 3 D/N + 2 บ/Night
-    await expect(page.locator('[data-testid="tally-input-holiday"]')).toHaveValue("1");
+    await expect(page.locator('[data-testid="tally-input-holiday"]')).toHaveCount(0);
 
     // 6. Switch to Summary & Slip sub-tab and verify numbers match
     await page.locator('[data-testid="month-subtab-summary"]').click();
@@ -59,7 +62,7 @@ test.describe("MYDUTY AI Schedule Scanner & Shift Tally Redesign", () => {
     // 7. Reload page and verify custom label rule + counts persisted
     await page.reload();
     await page.waitForLoadState("networkidle");
-    await expect(page.locator('[data-testid="tally-live-total"]')).toContainText("9,490");
+    await expect(page.locator('[data-testid="tally-live-total"]')).toContainText("9,940");
     await expect(page.locator('[data-testid="open-label-rules-btn"]')).toContainText("(1)");
   });
 

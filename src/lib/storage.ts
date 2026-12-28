@@ -32,29 +32,21 @@ const STORAGE_KEYS = {
   LOCAL_DIRTY: "nursepay_local_dirty",
 };
 
-// Default seed presets
+// Default seed presets (Hospital OT only)
 const SEED_PRESETS: ExtraPreset[] = [
   {
     id: "preset-1",
     line_user_id: DEFAULT_USER_SETTINGS.line_user_id,
-    title: "คลินิกหมอสมชาย (17:00-20:00)",
-    default_amount: 900,
-    payout_channel: "DIRECT",
+    title: "OT อยู่ต่อ 2 ชม. (วอร์ด 5)",
+    default_amount: 240,
+    payout_channel: "HOSPITAL",
     is_active: true,
   },
   {
     id: "preset-2",
     line_user_id: DEFAULT_USER_SETTINGS.line_user_id,
-    title: "รพ.เอกชน B (กะดึก)",
-    default_amount: 2000,
-    payout_channel: "DIRECT",
-    is_active: true,
-  },
-  {
-    id: "preset-3",
-    line_user_id: DEFAULT_USER_SETTINGS.line_user_id,
-    title: "OT อยู่ต่อ 2 ชม. (วอร์ด 5)",
-    default_amount: 240,
+    title: "OT อยู่ต่อ 4 ชม. (ครึ่งกะ)",
+    default_amount: 480,
     payout_channel: "HOSPITAL",
     is_active: true,
   },
@@ -163,7 +155,7 @@ function getSeedPeriods(
       ot_m: Math.max(1, base.ot_m - (isOlderYear ? 1 : 0)),
       ot_a: base.ot_a,
       ot_n: base.ot_n,
-      holiday: base.h,
+      holiday: 0,
     };
 
     const expectedShift =
@@ -171,71 +163,23 @@ function getSeedPeriods(
       counts.n * rates.n +
       counts.ot_m * rates.ot_m +
       counts.ot_a * rates.ot_a +
-      counts.ot_n * rates.ot_n +
-      counts.holiday * rates.holiday;
+      counts.ot_n * rates.ot_n;
 
     const isCurrent = offset === 0;
     const isPrev = offset === -1;
     const periodId = `period-${key}`;
 
-    // Add realistic extra logs for recent months and quarterly clinics
+    // Add realistic Hospital OT hourly log for current period
     if (isCurrent) {
-      logs.push(
-        {
-          id: `log-cur-1`,
-          period_id: periodId,
-          line_user_id: userId,
-          work_date: `${yStr}-${mStr}-04`,
-          log_type: "COVER_PEER",
-          title_note: "รับดึกแทนฟ้า",
-          amount: 800,
-          payout_channel: "DIRECT",
-          is_paid: false,
-        },
-        {
-          id: `log-cur-2`,
-          period_id: periodId,
-          line_user_id: userId,
-          work_date: `${yStr}-${mStr}-08`,
-          log_type: "OT_HOURLY",
-          title_note: "อยู่ต่อเคส CPR ฉุกเฉิน 2 ชม.",
-          amount: 240,
-          payout_channel: "HOSPITAL",
-          is_paid: true,
-        },
-        {
-          id: `log-cur-3`,
-          period_id: periodId,
-          line_user_id: userId,
-          work_date: `${yStr}-${mStr}-12`,
-          log_type: "EXTERNAL_CLINIC",
-          title_note: "คลินิกหมอสมชาย",
-          amount: 900,
-          payout_channel: "DIRECT",
-          is_paid: true,
-        },
-        {
-          id: `log-cur-4`,
-          period_id: periodId,
-          line_user_id: userId,
-          work_date: `${yStr}-${mStr}-15`,
-          log_type: "COVER_PEER",
-          title_note: "รับบ่ายแทนเนย",
-          amount: 700,
-          payout_channel: "DIRECT",
-          is_paid: false,
-        }
-      );
-    } else if (mIdx % 2 === 0) {
       logs.push({
-        id: `log-${key}-1`,
+        id: `log-cur-2`,
         period_id: periodId,
         line_user_id: userId,
-        work_date: `${yStr}-${mStr}-10`,
-        log_type: "EXTERNAL_CLINIC",
-        title_note: mIdx % 4 === 0 ? "คลินิกหมอสมชาย" : "รพ.เอกชน B",
-        amount: mIdx % 4 === 0 ? 1800 : 2000,
-        payout_channel: "DIRECT",
+        work_date: `${yStr}-${mStr}-08`,
+        log_type: "OT_HOURLY",
+        title_note: "อยู่ต่อเคส CPR ฉุกเฉิน 2 ชม.",
+        amount: 240,
+        payout_channel: "HOSPITAL",
         is_paid: true,
       });
     }
@@ -772,19 +716,15 @@ export async function getHistorySummary(
       (counts.n || 0) * (rates.n || 0) +
       (counts.ot_m || 0) * (rates.ot_m || 0) +
       (counts.ot_a || 0) * (rates.ot_a || 0) +
-      (counts.ot_n || 0) * (rates.ot_n || 0) +
-      (counts.holiday || 0) * (rates.holiday || 0);
+      (counts.ot_n || 0) * (rates.ot_n || 0);
 
     let extraHosp = 0;
     let deductHosp = 0;
-    let direct = 0;
 
     for (const l of logs) {
       if (l.payout_channel === "HOSPITAL") {
         if (l.log_type === "SELL_SHIFT") deductHosp += Number(l.amount) || 0;
         else extraHosp += Number(l.amount) || 0;
-      } else {
-        direct += Number(l.amount) || 0;
       }
     }
 
@@ -799,8 +739,8 @@ export async function getHistorySummary(
       periodKey: p.period_key,
       labelTh: pInfo.payoutMonthNameTh.replace(` ${thaiYrFull}`, ` ${thaiYrShort}`),
       hospitalSlip,
-      directIncome: direct,
-      totalIncome: hospitalSlip + direct,
+      directIncome: 0,
+      totalIncome: hospitalSlip,
       isMatched: p.reconcile_status === "MATCHED",
     };
   });

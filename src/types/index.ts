@@ -57,6 +57,7 @@ export interface UserSettings {
   shift_times?: ShiftTimesMap;   // ปรับแต่งเวลาและจำนวนชั่วโมงของแต่ละเวร
   selected_font?: "noto" | "kanit" | "anuphan" | "prompt";
   scan_label_mappings?: ShiftLabelMappingRule[]; // กฎจับคู่ป้ายเวรจาก MYDUTY ส่วนตัว
+  calendar_ics_url?: string;                     // ลิงก์ปฏิทิน (.ics / webcal://) ที่บันทึกไว้ซิงก์
   created_at?: string;
   updated_at?: string;
 }
@@ -355,6 +356,7 @@ export interface ShiftLabelMappingRule {
   targets: MappedShiftTarget[]; // 0 = OFF/unpaid, 1 = single shift, 2+ = double/split shift
   calendarTag: ShiftTypeTag;
   isCustom?: boolean;
+  isIgnored?: boolean;          // ข้ามถาวรสำหรับอีเวนต์ส่วนตัวในปฏิทิน .ics
 }
 
 export interface ScannedDayEntry {
@@ -363,11 +365,13 @@ export interface ScannedDayEntry {
   colorHint: string;            // e.g. "green", "sky-blue", "coral-red", "yellow", "teal", "purple", "red"
   isFaded: boolean;             // faded prev/next-month overflow cell in calendar grid
   confidence: "high" | "medium" | "low";
+  startTime?: string;           // optional HH:mm from .ics VEVENT
 }
 
 export interface ScanScheduleResponse {
   isDemo: boolean;
   sourceApp: string;
+  sourceType?: "image" | "ics";
   detectedMonths: string[];     // e.g. ["2027-01"]
   days: ScannedDayEntry[];
   legendSummary: { rawLabel: string; count: number }[];
@@ -384,12 +388,14 @@ export interface ScannedBadgeGroup {
   targets: MappedShiftTarget[];
   calendarTag: ShiftTypeTag;
   isUnmapped: boolean;
+  isIgnoredPersonal?: boolean;  // นัดส่วนตัว/อีเวนต์ไม่ใช่เวรจากปฏิทิน .ics (ข้ามอัตโนมัติ)
 }
 
 export interface AggregatedScanResult {
   filteredDays: ScannedDayEntry[];
   badgeGroups: ScannedBadgeGroup[];
   unmappedCount: number;
+  ignoredPersonalCount: number;
   shiftCounts: ShiftCounts;
   estimatedTotal: number;
   calendarDays: DayScheduleItem[];
